@@ -8,5 +8,11 @@
       "host": "{pr}.shorpin.matthewbalaam.co.uk",
       "coolifyApp": "b5wvjxwxtmjdyruraclgrqy4"
     }
+  },
+  "html-first": {
+    "host": "html.shorpin.matthewbalaam.co.uk",
+    "image": "ghcr.io/mattybalaam/shorpin-html-first",
+    "coolifyWebhookSecret": "COOLIFY_WEBHOOK_URL_HTML_FIRST",
+    "deploy": false
   }
 }
