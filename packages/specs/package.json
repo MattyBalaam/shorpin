@@ -10,7 +10,7 @@
     "typecheck": "tsc"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.14.0",
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "catalog:",
     "@shorpin/mocks": "workspace:*",
     "@supabase/supabase-js": "catalog:",
