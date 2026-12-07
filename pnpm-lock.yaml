@@ -38,6 +38,8 @@ overrides:
   vite-plugin-devtools-json>vite: 8.3.5
   playwright-core: 1.64.1
   uuid: ^14.0.2
+  '@rollup/pluginutils': 5.5.1
+  '@rollup/plugin-terser': 1.0.2
 
 importers:
 
@@ -2055,7 +2057,6 @@ packages:
   '@rolldown/binding-linux-x64-gnu@1.2.15':
     resolution: {integrity: sha512-FHg60rS6DBePAYZ9X9F67x+JObFdmgn6tupA1C/a3B+CufFmTD4mX+e8M75tCiAO3foR/6xwVBI0KQiI7sn/rw==}
     engines: {node: ^20.19.0 || >=22.12.0}
-    cpu: [x64]
     os: [linux]
 
   '@rolldown/binding-linux-x64-gnu@1.2.16':
