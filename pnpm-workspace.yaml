@@ -12,4 +12,4 @@ catalog:
   "msw": "3.0.3"
   "typescript": "7.0.2"
   "valibot": "1.5.0"
-  "ws": "8.22.0"
+  "ws": "8.23.0"
