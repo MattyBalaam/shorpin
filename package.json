@@ -33,7 +33,7 @@
     "knip": "6.43.0",
     "oxfmt": "0.75.0",
     "oxlint": "^1.90.0",
-    "supabase": "2.122.0",
+    "supabase": "3.6.0",
     "typescript": "catalog:"
   },
   "engines": {
@@ -46,7 +46,9 @@
       "playwright-core": "1.64.1",
       "uuid": "^14.0.2",
       "@rollup/pluginutils": "5.5.1",
-      "@rollup/plugin-terser": "1.0.2"
+      "@rollup/plugin-terser": "1.0.2",
+      "@rollup/plugin-node-resolve": "16.0.3",
+      "@rollup/plugin-replace": "6.0.3"
     }
   }
 }

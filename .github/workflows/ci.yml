@@ -160,6 +160,38 @@ jobs:
           version=$(sed -nE 's/^ *"@playwright\/test": "(.+)"$/\1/p' pnpm-workspace.yaml)
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+  # The Dockerfile's `pnpm deploy`, once per app in both modes, so packages
+  # it can't resolve fail here rather than only in Coolify's preview build
+  # (README "Monorepo"). deploy re-reads published manifests instead of the
+  # lockfile, so `pnpm install` passing proves nothing about it.
+  pnpm-deploy:
+    name: pnpm-deploy (${{ matrix.app }})
+    if: github.event_name == 'pull_request'
+    needs: apps
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.apps.outputs.all) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile --filter "@shorpin/${{ matrix.app }}..."
+
+      # Previews keep dev dependencies; production is --prod.
+      - name: Deploy as a preview build
+        run: pnpm --filter "@shorpin/${{ matrix.app }}" deploy "$RUNNER_TEMP/deploy-preview"
+
+      - name: Deploy as a production build
+        run: pnpm --filter "@shorpin/${{ matrix.app }}" deploy --prod "$RUNNER_TEMP/deploy-prod"
+
   # The shared suite, once per app (packages/specs, README "Monorepo").
   integration-app:
     name: integration (${{ matrix.app }})
