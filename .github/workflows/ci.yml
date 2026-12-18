@@ -400,6 +400,9 @@ jobs:
 
   # Each app in deploy/apps.json with `deploy: true`, to its own subdomain.
   deploy:
+    # Name it by the app alone: unnamed, GitHub lists every field of
+    # matrix.app in the job name and truncates it.
+    name: deploy (${{ matrix.app.name }})
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     needs: [apps, migrate-prod]
@@ -472,8 +475,11 @@ jobs:
             -f
 
       - name: Smoke test deploy
+        # Coolify runs on an HDD-only NAS, where pulling the image and
+        # restarting takes several minutes, so wait up to 10 for the new
+        # commit to go live.
         run: |
-          for i in $(seq 1 30); do
+          for i in $(seq 1 120); do
             deployed=$(curl -fsS "$APP_URL/version" | jq -r .hash)
             [ "$deployed" = "${{ github.sha }}" ] && break
             sleep 5
