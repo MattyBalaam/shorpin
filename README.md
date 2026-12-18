@@ -34,7 +34,7 @@ deploy/apps.json       each app's subdomain, image and Coolify webhook
 - **One database.** Every app reads and writes the same Supabase project, so `supabase/migrations` must stay compatible with all of them. The mock is shared for the same reason.
 - **Shared versions.** Dependencies used by more than one package are pinned once in the `catalog:` of [pnpm-workspace.yaml](pnpm-workspace.yaml).
 - **One Dockerfile.** The root [Dockerfile](Dockerfile) builds the app named by the `APP` build argument and copies just that package and its dependencies into the image with `pnpm deploy`.
-- **Pinned rollup plugins.** `pnpm deploy` resolves dependencies again rather than reading the lockfile, and fails on any package whose published `package.json` names a catalog it doesn't define. `@rollup/pluginutils` 5.6.0, `@rollup/plugin-terser` 1.1.0, `@rollup/plugin-node-resolve` 16.1.0 and `@rollup/plugin-replace` 6.1.0 were published with `"rollup": "catalog:rollup-next"` in their devDependencies, so `pnpm.overrides` in the root [package.json](package.json) holds them at 5.5.1, 1.0.2, 16.0.3 and 6.0.3. They come in through `vite-plugin-pwa`, a dev dependency, but `pnpm deploy --prod` fails on them too, so production builds break as well as previews. Remove the pins once newer releases publish a resolved version. CI's `pnpm-deploy` job runs the same `pnpm deploy` for every app, with and without `--prod`, so a package like this fails the PR instead of only the Coolify preview.
+- **Pinned rollup plugins.** `pnpm deploy` resolves dependencies again rather than reading the lockfile, and fails on any package whose published `package.json` names a catalog it doesn't define. `@rollup/pluginutils` 5.6.0, `@rollup/plugin-terser` 1.1.0, `@rollup/plugin-node-resolve` 16.1.0 and `@rollup/plugin-replace` 6.1.0 were published with `"rollup": "catalog:rollup-next"` in their devDependencies, so `pnpm.overrides` in the root [package.json](package.json) holds them at 5.5.1, 1.0.2, 16.0.3 and 6.0.3. They come in through `vite-plugin-pwa`, a dev dependency, but `pnpm deploy --prod` fails on them too. Remove the pins once newer releases publish a resolved version. CI's `pnpm-deploy` job runs the same `pnpm deploy --prod` for every app, so a package like this fails the PR instead of only the Coolify preview.
 - **Subdomains.** React Router stays on `shorpin.matthewbalaam.co.uk`. Other apps get a subdomain under it, for example `html.` and `solid.`, listed in [deploy/apps.json](deploy/apps.json). CI's integration and e2e jobs run once per app there, and `deploy` ships every app marked `deploy: true` (see [Deployment](#deployment)). Branch protection requires `integration` and `e2e-supabase`; those are gate jobs that pass only when every app's run passed, so adding an app needs no settings change.
 
 Root scripts (`pnpm dev`, `pnpm build`, `pnpm test:integration`) default to React Router. For other apps, use `pnpm --filter @shorpin/<app> <script>`, or set `APP=<app>` for the specs.
@@ -668,9 +668,15 @@ quick-login users. Each preview gets its own pair, named after its host:
 - `build:preview` starts MSW inside the server (`entry.server.tsx`), which
   seeds the same in-memory data as `pnpm dev`. Sign in on `/login` with the
   quick-login shortcuts (any password works).
-- The server imports `msw` at runtime, so for any `BUILD_SCRIPT` other than
-  `build` the Dockerfile's runtime stage keeps dev dependencies. Production
-  still installs `--prod`.
+- **Production dependencies only.** `build:preview` bundles `msw` into the
+  server (`ssr.noExternal` in `vite.config.ts`), so the image installs
+  `--prod` like production. A preview's `pnpm deploy` copies about 150
+  packages instead of about 780, which matters on the Coolify host's slow
+  disk. msw's interceptors load `llhttp.wasm` from beside their own module, a
+  path the bundler can't follow, so a small plugin in `vite.config.ts` emits
+  it next to the chunk that ends up with that code. CI's `pnpm-deploy` job
+  starts a preview build from a `--prod` install, so an msw upgrade that
+  needs another file fails the PR instead of the preview.
 - Point the app's health check at `/version`. `/health` is behind the auth
   middleware and redirects to `/login`, which Coolify counts as unhealthy.
 - Data resets whenever the container restarts.
