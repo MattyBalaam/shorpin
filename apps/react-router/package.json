@@ -30,7 +30,7 @@
     "@conform-to/react": "1.21.5",
     "@react-router/node": "8.5.4",
     "@react-router/serve": "8.5.4",
-    "@rolldown/binding-linux-x64-gnu": "1.5.0",
+    "@rolldown/binding-linux-x64-gnu": "1.4.0",
     "@sentry/profiling-node": "^11.27.0",
     "@sentry/react-router": "^11.27.0",
     "@supabase/realtime-js": "^2.120.0",
