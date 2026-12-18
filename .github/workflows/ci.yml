@@ -160,10 +160,13 @@ jobs:
           version=$(sed -nE 's/^ *"@playwright\/test": "(.+)"$/\1/p' pnpm-workspace.yaml)
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  # The Dockerfile's `pnpm deploy`, once per app in both modes, so packages
-  # it can't resolve fail here rather than only in Coolify's preview build
-  # (README "Monorepo"). deploy re-reads published manifests instead of the
-  # lockfile, so `pnpm install` passing proves nothing about it.
+  # The Dockerfile's `pnpm deploy`, once per app, so packages it can't resolve
+  # fail here rather than only in Coolify's preview build (README "Monorepo").
+  # deploy re-reads published manifests instead of the lockfile, so
+  # `pnpm install` passing proves nothing about it. It then starts a preview
+  # build from that production-only install, as the preview image does: the
+  # integration specs run a dev server, so nothing else checks that the
+  # bundled msw (README "Preview behaviour") finds everything it needs.
   pnpm-deploy:
     name: pnpm-deploy (${{ matrix.app }})
     if: github.event_name == 'pull_request'
@@ -185,12 +188,22 @@ jobs:
 
       - run: pnpm install --frozen-lockfile --filter "@shorpin/${{ matrix.app }}..."
 
-      # Previews keep dev dependencies; production is --prod.
-      - name: Deploy as a preview build
-        run: pnpm --filter "@shorpin/${{ matrix.app }}" deploy "$RUNNER_TEMP/deploy-preview"
+      - name: Build as a preview
+        run: pnpm --filter "@shorpin/${{ matrix.app }}" run build:preview
 
-      - name: Deploy as a production build
-        run: pnpm --filter "@shorpin/${{ matrix.app }}" deploy --prod "$RUNNER_TEMP/deploy-prod"
+      - name: Deploy with production dependencies
+        run: pnpm --filter "@shorpin/${{ matrix.app }}" deploy --prod "$RUNNER_TEMP/deploy"
+
+      - name: Start the preview build
+        working-directory: ${{ runner.temp }}/deploy
+        run: |
+          PORT=3999 npm start > server.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3999/login > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat server.log
+          exit 1
 
   # The shared suite, once per app (packages/specs, README "Monorepo").
   integration-app:

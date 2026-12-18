@@ -44,13 +44,9 @@ ARG VITE_TEST_SUPABASE_PUBLISHABLE_DEFAULT_KEY
 RUN pnpm --filter "@shorpin/${APP}" run "$BUILD_SCRIPT"
 
 # The app's own folder (its package.json `files`) with a flat node_modules of
-# just its dependencies. Preview builds keep dev dependencies, because the
-# server imports msw at runtime there. Production stays --prod.
-RUN if [ "$BUILD_SCRIPT" = "build" ]; then \
-      pnpm --filter "@shorpin/${APP}" deploy --prod /app; \
-    else \
-      pnpm --filter "@shorpin/${APP}" deploy /app; \
-    fi
+# just its production dependencies. Preview builds bundle msw into the
+# server, so they need nothing more (README "Preview behaviour").
+RUN pnpm --filter "@shorpin/${APP}" deploy --prod /app
 
 # ---- Runtime stage ----
 FROM node:24-alpine
