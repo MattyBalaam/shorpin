@@ -593,7 +593,9 @@ on the login page, with a one-click user per preview.
 
 1. **A previews app.** In Coolify, add an application with the **Docker
    Image** build pack and the image `ghcr.io/mattybalaam/shorpin-preview`.
-   It exists only to hold the previews; don't deploy the app itself. Put its
+   It has to be a new app: Coolify won't switch an app built from Git to
+   Docker Image. It exists only to hold the previews; don't deploy the app
+   itself. Put its
    UUID in the app's `preview.coolifyApp` in `deploy/apps.json`. The server's
    `docker login ghcr.io` (see [docs/coolify-setup.md](docs/coolify-setup.md))
    covers this image too.

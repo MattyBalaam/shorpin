@@ -1,4 +1,10 @@
-import { parseSubmission, report, useForm, useFormData } from "@conform-to/react/future";
+import {
+  isParseError,
+  parseSubmission,
+  report,
+  useForm,
+  useFormData,
+} from "@conform-to/react/future";
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
@@ -634,7 +640,18 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
 
   const edited =
     useFormData(form.id, (formData) => {
-      const submission = parseSubmission(formData);
+      // While a removed row unmounts before the rest are renumbered, the
+      // form briefly skips an index (items[1] with no items[0]). Conform
+      // 1.21.5 throws on that, and this runs during render, so it would
+      // replace the page with the error boundary. Nothing reads as edited
+      // for that moment; the next change re-runs this with whole names.
+      let submission;
+      try {
+        submission = parseSubmission(formData);
+      } catch (error) {
+        if (isParseError(error)) return [];
+        throw error;
+      }
 
       const result = v.safeParse(zList, submission.payload);
 
