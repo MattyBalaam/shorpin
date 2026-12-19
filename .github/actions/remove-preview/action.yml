@@ -37,8 +37,8 @@ runs:
           -H "Authorization: Bearer $COOLIFY_TOKEN" \
           "$COOLIFY_URL/api/v1/applications/$APP_UUID/previews/$PR")
         case "$status" in
-          2*) echo "Deleted the preview of #$PR" ;;
-          404) echo "No preview of #$PR" ;;
+          2*) echo "::notice::Deleted the preview of #$PR" ;;
+          404) echo "::notice::#$PR had no preview, nothing to remove." ;;
           *) echo "::error::Coolify answered $status"; exit 1 ;;
         esac
 
@@ -60,6 +60,9 @@ runs:
           echo "::warning::Couldn't list the versions of $IMAGE"
           exit 0
         }
+        if [ -z "$ids" ]; then
+          echo "::notice::No pr-$PR image, nothing to delete."
+        fi
         for id in $ids; do
           gh api -X DELETE "$versions/$id" >/dev/null || echo "::warning::Couldn't delete version $id of $IMAGE"
         done

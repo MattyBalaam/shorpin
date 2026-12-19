@@ -5,11 +5,23 @@ name: Preview Cleanup
 # (see preview.yml), and deletes its test-project users (owner and
 # collaborator, see the preview user module). Deleting the users cascades to
 # their profiles, lists, items and memberships.
-# pull_request_target so the secrets are available, also for Dependabot's
-# PRs; it checks out no PR code, only uses the PR number.
+# pull_request, not pull_request_target: GitHub blocks that on public repos
+# by default. Runs only get the secrets they're given (none for forks,
+# Dependabot's store for Dependabot), so each part checks for its secrets
+# and skips with a notice without them. Every checkout takes main's copy of
+# the scripts, never the PR's code.
+#
+# Run it by hand (workflow_dispatch, with the PR number) to clean up after a
+# run that skipped for want of secrets, or for PRs closed while it couldn't
+# run.
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Number of the closed PR to clean up after
+        required: true
 
 permissions: {}
 
@@ -20,9 +32,31 @@ jobs:
       contents: read
     outputs:
       apps: ${{ steps.apps.outputs.apps }}
+      coolify: ${{ steps.secrets.outputs.coolify }}
+      supabase: ${{ steps.secrets.outputs.supabase }}
     steps:
+      - id: secrets
+        name: Check which secrets this run has
+        env:
+          COOLIFY_URL: ${{ vars.COOLIFY_API_URL }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_PREVIEW_TOKEN }}
+          SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL }}
+          SERVICE_KEY: ${{ secrets.E2E_SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ -n "$COOLIFY_URL" ] && [ -n "$COOLIFY_TOKEN" ]; then
+            echo "coolify=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No Coolify secrets on this run (fork or Dependabot PR), so the preview wasn't removed. Forks never get one; for a Dependabot PR, run this workflow by hand with its number."
+          fi
+          if [ -n "$SUPABASE_URL" ] && [ -n "$SERVICE_KEY" ]; then
+            echo "supabase=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No test-project secrets on this run (fork PR), so there are no preview users to delete."
+          fi
+
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: |
             .github/scripts
             deploy
@@ -32,11 +66,12 @@ jobs:
         with:
           script: |
             const { previewApps } = require("./.github/scripts/preview.cjs");
-            core.setOutput("apps", JSON.stringify(previewApps(context.payload.pull_request.number)));
+            core.setOutput("apps", JSON.stringify(previewApps(Number(context.payload.pull_request?.number ?? context.payload.inputs.pr))));
 
   remove-preview:
     name: remove-preview (${{ matrix.app.name }})
     needs: apps
+    if: needs.apps.outputs.coolify == 'true' && needs.apps.outputs.apps != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -45,7 +80,7 @@ jobs:
     # The same group as preview.yml's deploy, so this cancels a build still
     # running and it can't bring the preview back afterwards.
     concurrency:
-      group: preview-${{ github.event.pull_request.number }}-${{ matrix.app.name }}
+      group: preview-${{ github.event.pull_request.number || inputs.pr }}-${{ matrix.app.name }}
       cancel-in-progress: true
     permissions:
       contents: read
@@ -53,11 +88,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: .github/actions
 
       - uses: ./.github/actions/remove-preview
         with:
-          pr: ${{ github.event.pull_request.number }}
+          pr: ${{ github.event.pull_request.number || inputs.pr }}
           coolify-app: ${{ matrix.app.coolifyApp }}
           image: ${{ matrix.app.image }}
           coolify-url: ${{ vars.COOLIFY_API_URL }}
@@ -74,6 +110,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: |
             .github/scripts
             deploy
@@ -83,30 +120,36 @@ jobs:
           script: |
             await require("./.github/scripts/preview.cjs").closed(
               { github, context },
-              context.payload.pull_request.number,
+              Number(context.payload.pull_request?.number ?? context.payload.inputs.pr),
             );
 
   delete-preview-user:
+    needs: apps
+    if: needs.apps.outputs.supabase == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Delete preview-<pr>@ and preview-<pr>-collab@test.invalid
         env:
           SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL }}
           SERVICE_KEY: ${{ secrets.E2E_SUPABASE_SERVICE_ROLE_KEY }}
-          LABEL: ${{ github.event.pull_request.number }}
+          LABEL: ${{ github.event.pull_request.number || inputs.pr }}
         run: |
           set -euo pipefail
           auth=(-H "apikey: $SERVICE_KEY" -H "Authorization: Bearer $SERVICE_KEY")
           # The preview's owner and collaborator (older previews only have
           # the owner). profiles mirrors auth.users (id, email), and the
           # admin API can't look a user up by email.
+          deleted=0
           for email in "preview-$LABEL@test.invalid" "preview-$LABEL-collab@test.invalid"; do
             id=$(curl -fsS "${auth[@]}" \
               "$SUPABASE_URL/rest/v1/profiles?select=id&email=eq.$email" | jq -r '.[0].id // empty')
             if [ -z "$id" ]; then
-              echo "No preview user $email"
               continue
             fi
             curl -fsS -X DELETE "${auth[@]}" "$SUPABASE_URL/auth/v1/admin/users/$id" > /dev/null
-            echo "Deleted $email"
+            echo "::notice::Deleted $email"
+            deleted=$((deleted + 1))
           done
+          if [ "$deleted" -eq 0 ]; then
+            echo "::notice::#$LABEL had no preview users, nothing to delete."
+          fi
