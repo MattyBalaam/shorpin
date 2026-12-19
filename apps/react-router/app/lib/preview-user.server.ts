@@ -3,7 +3,7 @@
 // mock (packages/mocks/seed-data.ts). Only login.server.ts imports this, lazily and
 // only in preview builds. It needs TEST_SUPABASE_SERVICE_ROLE_KEY at runtime
 // (never a VITE_ variable: it bypasses RLS and must stay out of the client
-// bundle). .github/workflows/preview-user-cleanup.yml deletes both when the
+// bundle). .github/workflows/preview-cleanup.yml deletes both when the
 // PR closes; that cascades to their lists, items and memberships.
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { collabLists, ownerLists, type SeedList } from "@shorpin/mocks/seed-data";

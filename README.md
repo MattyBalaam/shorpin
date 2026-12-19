@@ -27,7 +27,7 @@ packages/specs/        Playwright suites (integration-tests/, e2e/), run against
 packages/mocks/        MSW mock of the Supabase API: dev loops, preview builds, specs
 packages/database/     types generated from the shared schema
 supabase/              the shared schema's migrations
-deploy/apps.json       each app's subdomain, image and Coolify webhook
+deploy/apps.json       each app's subdomain, image, Coolify webhook and preview settings
 ```
 
 - **One suite, many apps.** `APP=<name> pnpm test:integration` runs the shared specs against one app (React Router by default). Specs describe what a user sees: roles, labels and URLs, which every app must share. When a test has to touch the wire (wait for a save, cut the network to one endpoint, fake a redirect), it asks the app's adapter by intent, e.g. `isPost(app.requests.list("shopping"))`, rather than matching React Router's `.data` URLs. A spec an app doesn't pass yet goes in that adapter's `parityGaps`, which marks it `test.fixme` with a reason, so the gap shows in every report instead of being deleted. Visual baselines are per app (`<spec>-snapshots/<app>/`), since each app renders its own pixels.
@@ -547,63 +547,85 @@ report the branch's commit.
 
 ### PR preview deployments
 
-Coolify's Preview Deployments build every pull request from the same
-`Dockerfile` and serve it at `https://<pr>.shorpin.matthewbalaam.co.uk`
-(wildcard DNS `*.shorpin.matthewbalaam.co.uk` → the Coolify host). Previews default
-to the mock backend, so they can't touch real data and need no per-PR database
-or Auth redirect setup. They can also offer the e2e **test** Supabase project,
-picked on the login page, with a one-click user per preview.
+Previews are opt-in. Every PR gets a comment from
+[preview.yml](.github/workflows/preview.yml) with a **Deploy a preview of this
+PR** checkbox. Ticking it builds the PR in GitHub Actions, pushes
+`ghcr.io/mattybalaam/shorpin-preview:pr-<n>`, and has Coolify deploy that image
+at `https://<pr>.shorpin.matthewbalaam.co.uk` (wildcard DNS
+`*.shorpin.matthewbalaam.co.uk` → the Coolify host). The comment then shows the
+link. Later pushes rebuild it while the box stays ticked, unticking it removes
+the preview, and closing the PR removes it too. Previews default to the mock
+backend, so they can't touch real data and need no per-PR database or Auth
+redirect setup. They can also offer the e2e **test** Supabase project, picked
+on the login page, with a one-click user per preview.
+
+- **Built in CI, like production.** Coolify used to build previews from Git on
+  its own host, a VM on a NAS with HDD storage, where the install and
+  `pnpm deploy` steps took up to an hour. Now the host only pulls and runs an
+  image.
+- **Opt-in, from a checkbox.** Most PRs don't need a preview, so none are
+  built until someone asks. A ticked box is an edit to the bot's comment
+  (`issue_comment`), which runs main's copy of `preview.yml` with the repo's
+  secrets, so the workflow only acts for senders with write access, and only
+  for PRs from this repo. Edits the workflow itself makes with
+  `GITHUB_TOKEN` don't start new runs. The box's state is the only record of
+  whether a PR wants a preview, so there's no label to keep in step.
+- **Dependabot.** The comment is posted on its PRs too, and ticking the box
+  works: the edit is yours, so the run gets secrets. Dependabot's own pushes
+  run without secrets and can't rebuild, so the comment asks you to untick and
+  tick again after a Dependabot rebase.
+- **One build per preview at a time.** The deploy, remove and close jobs share
+  the concurrency group `preview-<pr>-<app>`, so a newer push, an untick or
+  the PR closing cancels a build still running, and a cancelled build can't
+  bring a removed preview back.
+- **Image clean-up.** The `shorpin-preview` package only holds previews, so
+  removing one also deletes the package's untagged versions, which each
+  rebuild of a tag leaves behind
+  ([remove-preview](.github/actions/remove-preview/action.yml)).
+- **Per app.** An app gets previews when its entry in
+  [deploy/apps.json](deploy/apps.json) has a `preview` object: the host
+  (`{pr}` stands for the PR number), the image and the UUID of its Coolify
+  previews app.
+- **By hand.** Actions → "Preview" → Run workflow with a PR number deploys a
+  preview without the comment.
 
 #### One-time setup
 
-1. **A separate previews app.** Coolify only builds previews for an app it
-   builds from Git itself. Production and staging pull images CI pushed to
-   GHCR, so leave them alone and add a third application: **Sources → + Add →
-   GitHub App** (a deploy key or public repo URL won't receive PR webhooks),
-   install it on this repo, then create an app from that source with the
-   `Dockerfile` build pack, branch `main`. GitHub must be able to reach the
-   Coolify instance's webhook URL from the internet.
+1. **A previews app.** In Coolify, add an application with the **Docker
+   Image** build pack and the image `ghcr.io/mattybalaam/shorpin-preview`.
+   It exists only to hold the previews; don't deploy the app itself. Put its
+   UUID in the app's `preview.coolifyApp` in `deploy/apps.json`. The server's
+   `docker login ghcr.io` (see [docs/coolify-setup.md](docs/coolify-setup.md))
+   covers this image too.
 2. **Enable previews.** In the application's **Advanced** settings, turn on
    **Preview Deployments**.
-3. **Domains.** Give the app a domain one level under production, e.g.
-   `https://demo.shorpin.matthewbalaam.co.uk`. Under **Preview Deployments**,
-   set the URL template to `{{pr_id}}.shorpin.matthewbalaam.co.uk` rather than
-   the default `{{pr_id}}.{{domain}}`, which would add a second level. The
-   `*.shorpin.matthewbalaam.co.uk` entry in `allowedActionOrigins`
-   (`react-router.config.ts`) matches a single label only; change both
-   together.
+3. **Domains.** Under **Preview Deployments**, set the URL template to
+   `{{pr_id}}.shorpin.matthewbalaam.co.uk` rather than the default
+   `{{pr_id}}.{{domain}}`, and keep it the same as the `host` in
+   `deploy/apps.json`. The `*.shorpin.matthewbalaam.co.uk` entry in
+   `allowedActionOrigins` (`react-router.config.ts`) matches a single label
+   only; change all three together. Another app's previews need their own
+   previews app with a template such as
+   `{{pr_id}}-html.shorpin.matthewbalaam.co.uk`, which stays one label deep.
 4. **Wildcard DNS.** Add an `A` record for `*.shorpin.matthewbalaam.co.uk`
    pointing at the same public IP as the production domain. Traefik requests a
    Let's Encrypt certificate per preview host over HTTP-01, so no wildcard
    certificate is needed.
-5. **Build variables.** `APP` picks which app the Dockerfile builds (default
-   `react-router`). For another app's previews, add another previews app like
-   this one with its own `APP` and a URL template such as
-   `{{pr_id}}-html.shorpin.matthewbalaam.co.uk`, which stays one label deep.
-   Add `BUILD_SCRIPT=build:preview` as a build variable,
-   both for the app itself and under **Environment Variables → Preview
-   Deployments**. The Dockerfile runs `pnpm run "$BUILD_SCRIPT"` (default
-   `build`), so production and staging are unaffected, and the app's own
-   deployment of `main` is a mock-backed demo too.
-6. **Leave Supabase and Sentry unset.** Don't add `VITE_SUPABASE_*` or
-   `VITE_SENTRY_DSN` to this app. Vite gives process env precedence over
-   `.env.preview`, so a copied production value would point previews at the
-   real database; an unset DSN keeps preview errors out of Sentry.
-7. **Optional: the test project.** Under **Preview Deployments** (and the
-   app itself, if its demo should offer it too), add:
-   - `VITE_TEST_SUPABASE_URL` and `VITE_TEST_SUPABASE_PUBLISHABLE_DEFAULT_KEY`
-     as **build** variables: the test project's URL and publishable key (the
-     `E2E_SUPABASE_*` values, never production's). They're public, baked into
-     the client bundle like the production ones.
-   - `TEST_SUPABASE_SERVICE_ROLE_KEY` as a **runtime-only** variable (untick
-     Buildtime, never `VITE_`-prefixed): the test project's service role key,
-     for the one-click preview user.
-8. **Keep fork PR previews off.** The repo is public. With the service role
-   key set, a preview runs its PR's code with a key that bypasses RLS on the
-   test project, so only build previews for PRs from this repo.
-
-Open a PR to test: Coolify builds it, comments the preview link on the PR, and
-removes the deployment when the PR is closed or merged.
+5. **Runtime variables only.** CI passes the build settings
+   (`BUILD_SCRIPT=build:preview`, `VITE_TEST_SUPABASE_*` from the
+   `E2E_SUPABASE_*` secrets). Under **Environment Variables → Preview
+   Deployments**, add only `TEST_SUPABASE_SERVICE_ROLE_KEY`, as a
+   **runtime-only** variable (never `VITE_`-prefixed): the test project's
+   service role key, for the one-click preview user. Don't add
+   `VITE_SUPABASE_*` or `VITE_SENTRY_DSN`: previews must never point at
+   production or report to its Sentry project.
+6. **Repo settings.** Add the `COOLIFY_API_URL` variable (the Coolify
+   dashboard's URL) and the `COOLIFY_PREVIEW_TOKEN` secret: a Coolify API
+   token with **deploy** and **write**, which creating a preview or changing
+   its image tag needs. It's separate from production's deploy-only
+   `COOLIFY_TOKEN`.
+7. **No Coolify GitHub App.** Coolify must not build previews from Git as
+   well, so don't connect the repo to Coolify through its GitHub App.
 
 #### Choosing the backend
 
@@ -660,8 +682,8 @@ quick-login users. Each preview gets its own pair, named after its host:
 - The key is only read from `process.env` on the server, and the module is
   only loaded in preview builds that offer the test project.
 - The cleanup workflow (see [Preview behaviour](#preview-behaviour)) deletes
-  both users when their PR closes. The app's own pair (`preview-demo@…`)
-  isn't tied to a PR and stays.
+  both users when their PR closes. The pair from the old `demo.` deployment
+  (`preview-demo@…`) isn't tied to a PR, so delete it by hand.
 
 #### Preview behaviour
 
@@ -671,8 +693,8 @@ quick-login users. Each preview gets its own pair, named after its host:
 - **Production dependencies only.** `build:preview` bundles `msw` into the
   server (`ssr.noExternal` in `vite.config.ts`), so the image installs
   `--prod` like production. A preview's `pnpm deploy` copies about 150
-  packages instead of about 780, which matters on the Coolify host's slow
-  disk. msw's interceptors load `llhttp.wasm` from beside their own module, a
+  packages instead of about 780, so the image the Coolify host pulls and
+  unpacks on its slow disk stays small. msw's interceptors load `llhttp.wasm` from beside their own module, a
   path the bundler can't follow, so a small plugin in `vite.config.ts` emits
   it next to the chunk that ends up with that code. CI's `pnpm-deploy` job
   starts a preview build from a `--prod` install, so an msw upgrade that
@@ -682,11 +704,11 @@ quick-login users. Each preview gets its own pair, named after its host:
 - Data resets whenever the container restarts.
 - Realtime is not mocked, so collaborative live updates only work on the
   test project. See [docs/mocking.md](docs/mocking.md).
-- Each preview is a full Docker build on the Coolify host, so close stale PRs
-  to free memory.
+- Each preview is a running container on the Coolify host, so untick the box
+  or close stale PRs to free memory.
 - When a PR closes,
-  [preview-user-cleanup.yml](.github/workflows/preview-user-cleanup.yml)
-  deletes its preview users, `preview-<pr>@test.invalid` and
+  [preview-cleanup.yml](.github/workflows/preview-cleanup.yml) removes its
+  preview and image, and deletes its preview users, `preview-<pr>@test.invalid` and
   `preview-<pr>-collab@test.invalid`, from the e2e test project, if the
   preview created them. It uses the `E2E_SUPABASE_*` repo secrets, and
   deleting a user cascades to its profile, lists and memberships. It runs

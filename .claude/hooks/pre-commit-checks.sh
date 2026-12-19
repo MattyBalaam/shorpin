@@ -86,7 +86,7 @@ add_specs() {
 SPEC_DIR=packages/specs/integration-tests
 for f in "${STAGED[@]}"; do
   case "$f" in
-    *.css.ts | *.d.ts | *.md | *.toml | *.yaml | *.yml | .claude/* | .githooks/* | deploy/*) ;;
+    *.css.ts | *.d.ts | *.md | *.toml | *.yaml | *.yml | .claude/* | .githooks/* | .github/* | deploy/*) ;;
     apps/react-router/app/routes/home/*) add_specs react-router home.spec.ts offline.spec.ts ;;
     apps/react-router/app/components/app-style/* | apps/react-router/app/lib/app-style.ts) add_specs react-router app-style.spec.ts home.spec.ts ;;
     apps/react-router/app/components/color-scheme/* | apps/react-router/app/lib/color-scheme.ts) add_specs react-router color-scheme.spec.ts ;;

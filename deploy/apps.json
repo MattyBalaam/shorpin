@@ -3,6 +3,11 @@
     "host": "shorpin.matthewbalaam.co.uk",
     "image": "ghcr.io/mattybalaam/shorpin",
     "coolifyWebhookSecret": "COOLIFY_WEBHOOK_URL",
-    "deploy": true
+    "deploy": true,
+    "preview": {
+      "host": "{pr}.shorpin.matthewbalaam.co.uk",
+      "image": "ghcr.io/mattybalaam/shorpin-preview",
+      "coolifyApp": "b5wvjxwxtmjdyruraclgrqy4"
+    }
   }
 }

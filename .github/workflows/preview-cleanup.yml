@@ -1,0 +1,112 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: Preview Cleanup
+
+# Once a PR closes: removes its preview from Coolify and its image from GHCR
+# (see preview.yml), and deletes its test-project users (owner and
+# collaborator, see the preview user module). Deleting the users cascades to
+# their profiles, lists, items and memberships.
+# pull_request_target so the secrets are available, also for Dependabot's
+# PRs; it checks out no PR code, only uses the PR number.
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  apps:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      apps: ${{ steps.apps.outputs.apps }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            .github/scripts
+            deploy
+
+      - id: apps
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { previewApps } = require("./.github/scripts/preview.cjs");
+            core.setOutput("apps", JSON.stringify(previewApps(context.payload.pull_request.number)));
+
+  remove-preview:
+    name: remove-preview (${{ matrix.app.name }})
+    needs: apps
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.apps.outputs.apps) }}
+    # The same group as preview.yml's deploy, so this cancels a build still
+    # running and it can't bring the preview back afterwards.
+    concurrency:
+      group: preview-${{ github.event.pull_request.number }}-${{ matrix.app.name }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+
+      - uses: ./.github/actions/remove-preview
+        with:
+          pr: ${{ github.event.pull_request.number }}
+          coolify-app: ${{ matrix.app.coolifyApp }}
+          image: ${{ matrix.app.image }}
+          coolify-url: ${{ vars.COOLIFY_API_URL }}
+          coolify-token: ${{ secrets.COOLIFY_PREVIEW_TOKEN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+  untick:
+    needs: remove-preview
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            .github/scripts
+            deploy
+
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            await require("./.github/scripts/preview.cjs").closed(
+              { github, context },
+              context.payload.pull_request.number,
+            );
+
+  delete-preview-user:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete preview-<pr>@ and preview-<pr>-collab@test.invalid
+        env:
+          SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL }}
+          SERVICE_KEY: ${{ secrets.E2E_SUPABASE_SERVICE_ROLE_KEY }}
+          LABEL: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          auth=(-H "apikey: $SERVICE_KEY" -H "Authorization: Bearer $SERVICE_KEY")
+          # The preview's owner and collaborator (older previews only have
+          # the owner). profiles mirrors auth.users (id, email), and the
+          # admin API can't look a user up by email.
+          for email in "preview-$LABEL@test.invalid" "preview-$LABEL-collab@test.invalid"; do
+            id=$(curl -fsS "${auth[@]}" \
+              "$SUPABASE_URL/rest/v1/profiles?select=id&email=eq.$email" | jq -r '.[0].id // empty')
+            if [ -z "$id" ]; then
+              echo "No preview user $email"
+              continue
+            fi
+            curl -fsS -X DELETE "${auth[@]}" "$SUPABASE_URL/auth/v1/admin/users/$id" > /dev/null
+            echo "Deleted $email"
+          done
