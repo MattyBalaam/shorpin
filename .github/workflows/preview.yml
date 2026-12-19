@@ -1,0 +1,219 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: Preview
+
+# Opt-in PR previews, built here and deployed to Coolify (README "PR preview
+# deployments"). Every PR gets a comment with a checkbox: ticking it builds
+# the PR into ghcr.io/…/shorpin-preview:pr-<n> and deploys it; later pushes
+# rebuild while it stays ticked; unticking it removes the preview.
+# preview-cleanup.yml removes it when the PR closes.
+#
+# issue_comment and workflow_dispatch run main's copy of this file, so
+# changes to how the box is handled only take effect once merged.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+  issue_comment:
+    types: [edited]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR number to deploy a preview of
+        required: true
+
+permissions: {}
+
+jobs:
+  resolve:
+    # Skip other comments' edits without starting the script.
+    if: >-
+      github.event_name != 'issue_comment' ||
+      (github.event.issue.pull_request && contains(github.event.comment.body, '<!-- shorpin-preview -->'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    outputs:
+      action: ${{ steps.resolve.outputs.action }}
+      pr: ${{ steps.resolve.outputs.pr }}
+      sha: ${{ steps.resolve.outputs.sha }}
+      branch: ${{ steps.resolve.outputs.branch }}
+      apps: ${{ steps.resolve.outputs.apps }}
+    steps:
+      # Only the script and deploy/apps.json; on issue_comment this is main.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            .github/scripts
+            deploy
+
+      - id: resolve
+        uses: actions/github-script@v9
+        with:
+          script: |
+            await require("./.github/scripts/preview.cjs").resolve({ github, context, core });
+
+  deploy:
+    name: deploy (${{ matrix.app.name }})
+    needs: resolve
+    if: needs.resolve.outputs.action == 'deploy'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.resolve.outputs.apps) }}
+    # A newer push, an untick or the PR closing replaces a running build.
+    concurrency:
+      group: preview-${{ needs.resolve.outputs.pr }}-${{ matrix.app.name }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PR: ${{ needs.resolve.outputs.pr }}
+      SHA: ${{ needs.resolve.outputs.sha }}
+      COOLIFY_URL: ${{ vars.COOLIFY_API_URL }}
+    steps:
+      - name: Check previews are configured
+        run: |
+          missing=()
+          [ -z "$COOLIFY_URL" ] && missing+=("COOLIFY_API_URL (variable)")
+          [ -z "$COOLIFY_TOKEN" ] && missing+=("COOLIFY_PREVIEW_TOKEN (secret)")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Missing: ${missing[*]}. See README \"PR preview deployments\"."
+            exit 1
+          fi
+        env:
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_PREVIEW_TOKEN }}
+
+      # The PR's head, not the merge commit, so /version matches it.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SHA }}
+
+      - name: Resolve commit date
+        run: echo "COMMIT_DATE=$(git log -1 --format=%cI)" >> "$GITHUB_ENV"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # Reads main's layer cache as well as its own. No VITE_SUPABASE_* or
+      # Sentry DSN: previews use the mock or the e2e test project, never prod.
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          # One manifest per push, so removing a preview leaves nothing behind.
+          provenance: false
+          tags: ${{ matrix.app.image }}:pr-${{ env.PR }}
+          # Links the package to this repo, so this workflow's token can push
+          # to it and delete its versions.
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: |
+            type=gha,scope=${{ matrix.app.name }}
+            type=gha,scope=preview-${{ matrix.app.name }}
+          cache-to: type=gha,mode=max,scope=preview-${{ matrix.app.name }}
+          build-args: |
+            APP=${{ matrix.app.name }}
+            BUILD_SCRIPT=build:preview
+            VITE_TEST_SUPABASE_URL=${{ secrets.E2E_SUPABASE_URL }}
+            VITE_TEST_SUPABASE_PUBLISHABLE_DEFAULT_KEY=${{ secrets.E2E_SUPABASE_ANON_KEY }}
+            VITE_GIT_HASH=${{ env.SHA }}
+            VITE_GIT_DATE=${{ env.COMMIT_DATE }}
+            VITE_PR_NUMBER=${{ env.PR }}
+            VITE_BRANCH=${{ needs.resolve.outputs.branch }}
+
+      # Creates the preview the first time and redeploys it after that.
+      - name: Deploy on Coolify
+        run: |
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $COOLIFY_TOKEN" \
+            "$COOLIFY_URL/api/v1/deploy?uuid=$APP_UUID&pr=$PR&docker_tag=pr-$PR" \
+            -w "\nHTTP Status: %{http_code}\n"
+        env:
+          APP_UUID: ${{ matrix.app.coolifyApp }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_PREVIEW_TOKEN }}
+
+      # Up to 10 minutes, as for production (ci.yml's smoke test): pulling
+      # and restarting on the Coolify host's HDD is slow, and a new preview
+      # host also waits for its certificate.
+      - name: Wait for the new build
+        run: |
+          for i in $(seq 1 120); do
+            deployed=$(curl -fsS --max-time 10 "$PREVIEW_URL/version" | jq -r .hash) || deployed=""
+            [ "$deployed" = "$SHA" ] && break
+            sleep 5
+          done
+          [ "$deployed" = "$SHA" ] || { echo "::error::$PREVIEW_URL is on ${deployed:-nothing}, expected $SHA"; exit 1; }
+          echo "Deployed \`${SHA:0:7}\` to $PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          PREVIEW_URL: ${{ matrix.app.url }}
+
+  remove:
+    name: remove (${{ matrix.app.name }})
+    needs: resolve
+    if: needs.resolve.outputs.action == 'remove'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.resolve.outputs.apps) }}
+    concurrency:
+      group: preview-${{ needs.resolve.outputs.pr }}-${{ matrix.app.name }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+
+      - uses: ./.github/actions/remove-preview
+        with:
+          pr: ${{ needs.resolve.outputs.pr }}
+          coolify-app: ${{ matrix.app.coolifyApp }}
+          image: ${{ matrix.app.image }}
+          coolify-url: ${{ vars.COOLIFY_API_URL }}
+          coolify-token: ${{ secrets.COOLIFY_PREVIEW_TOKEN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+  # A run replaced by a newer one leaves the comment to that run.
+  report:
+    needs: [resolve, deploy, remove]
+    if: >-
+      always() && needs.resolve.outputs.action != '' && needs.resolve.outputs.action != 'none' &&
+      needs.deploy.result != 'cancelled' && needs.remove.result != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            .github/scripts
+            deploy
+
+      - uses: actions/github-script@v9
+        env:
+          PR: ${{ needs.resolve.outputs.pr }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          ACTION: ${{ needs.resolve.outputs.action }}
+          RESULT: ${{ needs.resolve.outputs.action == 'deploy' && needs.deploy.result || needs.remove.result }}
+        with:
+          script: |
+            const { PR, SHA, ACTION, RESULT } = process.env;
+            await require("./.github/scripts/preview.cjs").report(
+              { github, context },
+              { pr: Number(PR), sha: SHA, action: ACTION, result: RESULT },
+            );
