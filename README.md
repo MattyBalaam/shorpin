@@ -714,5 +714,18 @@ quick-login users. Each preview gets its own pair, named after its host:
   `preview-<pr>-collab@test.invalid`, from the e2e test project, if the
   preview created them. It uses the `E2E_SUPABASE_*` repo secrets, and
   deleting a user cascades to its profile, lists and memberships. It runs
-  on `pull_request_target`, which always uses `main`'s copy of the workflow,
-  so it covers PRs from every branch; it checks out no PR code.
+  on `pull_request` (closed), not `pull_request_target`: GitHub blocks
+  `pull_request_target` on public repos by default, and nothing here needs
+  it. Its checkouts take `main`'s scripts, never the PR's code. Each part
+  checks for its secrets first and skips with a notice without them, so a
+  run with nothing to do passes and says so instead of failing:
+  - Fork PRs get no secrets, but they never get previews or users either.
+  - Dependabot PRs get the Dependabot store, which has `E2E_SUPABASE_*`
+    (see [CI secrets on Dependabot PRs](#ci-secrets-on-dependabot-prs)) but
+    not `COOLIFY_PREVIEW_TOKEN`, so their users are deleted but a preview
+    isn't removed. Run the workflow by hand (Actions → Preview Cleanup →
+    Run workflow, with the PR number): a manual run has every secret.
+  - A PR without a preview or preview users gets a "nothing to remove"
+    notice.
+  - The manual run also cleans up after PRs closed while the workflow
+    couldn't run.
