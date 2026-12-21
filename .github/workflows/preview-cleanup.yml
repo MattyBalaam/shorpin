@@ -32,6 +32,7 @@ jobs:
       contents: read
     outputs:
       apps: ${{ steps.apps.outputs.apps }}
+      config: ${{ steps.apps.outputs.config }}
       coolify: ${{ steps.secrets.outputs.coolify }}
       supabase: ${{ steps.secrets.outputs.supabase }}
     steps:
@@ -65,11 +66,11 @@ jobs:
         uses: actions/github-script@v9
         with:
           script: |
-            const { previewApps } = require("./.github/scripts/preview.cjs");
-            core.setOutput("apps", JSON.stringify(previewApps(Number(context.payload.pull_request?.number ?? context.payload.inputs.pr))));
+            const { setAppOutputs } = require("./.github/scripts/preview.cjs");
+            setAppOutputs(core, Number(context.payload.pull_request?.number ?? context.payload.inputs.pr));
 
+  # App names, as in preview.yml, so a skipped job reads `remove-preview`.
   remove-preview:
-    name: remove-preview (${{ matrix.app.name }})
     needs: apps
     if: needs.apps.outputs.coolify == 'true' && needs.apps.outputs.apps != '[]'
     runs-on: ubuntu-latest
@@ -80,7 +81,7 @@ jobs:
     # The same group as preview.yml's deploy, so this cancels a build still
     # running and it can't bring the preview back afterwards.
     concurrency:
-      group: preview-${{ github.event.pull_request.number || inputs.pr }}-${{ matrix.app.name }}
+      group: preview-${{ github.event.pull_request.number || inputs.pr }}-${{ matrix.app }}
       cancel-in-progress: true
     permissions:
       contents: read
@@ -94,8 +95,8 @@ jobs:
       - uses: ./.github/actions/remove-preview
         with:
           pr: ${{ github.event.pull_request.number || inputs.pr }}
-          coolify-app: ${{ matrix.app.coolifyApp }}
-          image: ${{ matrix.app.image }}
+          coolify-app: ${{ fromJSON(needs.apps.outputs.config)[matrix.app].coolifyApp }}
+          image: ${{ fromJSON(needs.apps.outputs.config)[matrix.app].image }}
           coolify-url: ${{ vars.COOLIFY_API_URL }}
           coolify-token: ${{ secrets.COOLIFY_PREVIEW_TOKEN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}

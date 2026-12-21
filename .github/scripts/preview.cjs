@@ -21,6 +21,18 @@ function previewApps(pr) {
     }));
 }
 
+/**
+ * Sets the outputs a preview matrix runs over: `apps`, a list of app names,
+ * and `config`, each app's settings by name. The matrix holds names only so
+ * GitHub's default job names read `deploy (react-router)`, and a skipped job
+ * plain `deploy` rather than its unevaluated `name:` template.
+ */
+function setAppOutputs(core, pr) {
+  const apps = previewApps(pr);
+  core.setOutput("apps", JSON.stringify(apps.map((app) => app.name)));
+  core.setOutput("config", JSON.stringify(Object.fromEntries(apps.map((app) => [app.name, app]))));
+}
+
 function isTicked(body) {
   const match = body?.match(BOX);
   return match ? match[1] !== " " : false;
@@ -164,7 +176,7 @@ async function resolve({ github, context, core }) {
   core.setOutput("sha", sha);
   core.setOutput("branch", pull.head.ref);
   core.setOutput("comment", String(comment.id));
-  core.setOutput("apps", JSON.stringify(previewApps(pr)));
+  setAppOutputs(core, pr);
 }
 
 /** Writes a finished run's result into the comment. */
@@ -208,4 +220,4 @@ async function closed({ github, context }, pr) {
   }
 }
 
-module.exports = { previewApps, resolve, report, closed };
+module.exports = { previewApps, setAppOutputs, resolve, report, closed };

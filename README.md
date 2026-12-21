@@ -495,6 +495,15 @@ tag and the Coolify app, so two merges close together raced and production
 could end up on the earlier commit. A merge landing while one deploy runs and
 another waits replaces the waiting one, so `main`'s latest commit still ships.
 
+Jobs that run once per app (prod `deploy` and the preview jobs) have a matrix
+of app names only, and read each app's settings from a `config` output keyed by
+name (`fromJSON(needs.apps.outputs.config)[matrix.app].image`). GitHub's default
+job name then reads `deploy (react-router)`. A skipped matrix job never
+evaluates a `name:` template, so a custom name showed as
+`deploy (${{ matrix.app.name }})`. With no custom name it shows as plain
+`deploy`. A matrix of whole app objects without a `name:` would list every
+field in the job name.
+
 **Adding an app's deployment:**
 
 1. Add a Coolify app (Docker Image build pack) for the app's image, with its
