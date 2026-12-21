@@ -39,6 +39,7 @@ jobs:
       sha: ${{ steps.resolve.outputs.sha }}
       branch: ${{ steps.resolve.outputs.branch }}
       apps: ${{ steps.resolve.outputs.apps }}
+      config: ${{ steps.resolve.outputs.config }}
     steps:
       # Only the script and deploy/apps.json; on issue_comment this is main.
       - uses: actions/checkout@v7
@@ -53,8 +54,9 @@ jobs:
           script: |
             await require("./.github/scripts/preview.cjs").resolve({ github, context, core });
 
+  # The matrix is app names (see setAppOutputs in preview.cjs), and each
+  # app's settings come from `config`.
   deploy:
-    name: deploy (${{ matrix.app.name }})
     needs: resolve
     if: needs.resolve.outputs.action == 'deploy'
     runs-on: ubuntu-latest
@@ -64,7 +66,7 @@ jobs:
         app: ${{ fromJSON(needs.resolve.outputs.apps) }}
     # A newer push, an untick or the PR closing replaces a running build.
     concurrency:
-      group: preview-${{ needs.resolve.outputs.pr }}-${{ matrix.app.name }}
+      group: preview-${{ needs.resolve.outputs.pr }}-${{ matrix.app }}
       cancel-in-progress: true
     permissions:
       contents: read
@@ -73,6 +75,9 @@ jobs:
       PR: ${{ needs.resolve.outputs.pr }}
       SHA: ${{ needs.resolve.outputs.sha }}
       COOLIFY_URL: ${{ vars.COOLIFY_API_URL }}
+      IMAGE: ${{ fromJSON(needs.resolve.outputs.config)[matrix.app].image }}
+      APP_UUID: ${{ fromJSON(needs.resolve.outputs.config)[matrix.app].coolifyApp }}
+      PREVIEW_URL: ${{ fromJSON(needs.resolve.outputs.config)[matrix.app].url }}
     steps:
       - name: Check previews are configured
         run: |
@@ -113,16 +118,16 @@ jobs:
           push: true
           # One manifest per push, so removing a preview leaves nothing behind.
           provenance: false
-          tags: ${{ matrix.app.image }}:pr-${{ env.PR }}
+          tags: ${{ env.IMAGE }}:pr-${{ env.PR }}
           # Links the package to this repo, so this workflow's token can push
           # to it and delete its versions.
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: |
-            type=gha,scope=${{ matrix.app.name }}
-            type=gha,scope=preview-${{ matrix.app.name }}
-          cache-to: type=gha,mode=max,scope=preview-${{ matrix.app.name }}
+            type=gha,scope=${{ matrix.app }}
+            type=gha,scope=preview-${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=preview-${{ matrix.app }}
           build-args: |
-            APP=${{ matrix.app.name }}
+            APP=${{ matrix.app }}
             BUILD_SCRIPT=build:preview
             VITE_TEST_SUPABASE_URL=${{ secrets.E2E_SUPABASE_URL }}
             VITE_TEST_SUPABASE_PUBLISHABLE_DEFAULT_KEY=${{ secrets.E2E_SUPABASE_ANON_KEY }}
@@ -139,7 +144,6 @@ jobs:
             "$COOLIFY_URL/api/v1/deploy?uuid=$APP_UUID&pr=$PR&docker_tag=pr-$PR" \
             -w "\nHTTP Status: %{http_code}\n"
         env:
-          APP_UUID: ${{ matrix.app.coolifyApp }}
           COOLIFY_TOKEN: ${{ secrets.COOLIFY_PREVIEW_TOKEN }}
 
       # Up to 10 minutes, as for production (ci.yml's smoke test): pulling
@@ -154,11 +158,8 @@ jobs:
           done
           [ "$deployed" = "$SHA" ] || { echo "::error::$PREVIEW_URL is on ${deployed:-nothing}, expected $SHA"; exit 1; }
           echo "Deployed \`${SHA:0:7}\` to $PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"
-        env:
-          PREVIEW_URL: ${{ matrix.app.url }}
 
   remove:
-    name: remove (${{ matrix.app.name }})
     needs: resolve
     if: needs.resolve.outputs.action == 'remove'
     runs-on: ubuntu-latest
@@ -167,7 +168,7 @@ jobs:
       matrix:
         app: ${{ fromJSON(needs.resolve.outputs.apps) }}
     concurrency:
-      group: preview-${{ needs.resolve.outputs.pr }}-${{ matrix.app.name }}
+      group: preview-${{ needs.resolve.outputs.pr }}-${{ matrix.app }}
       cancel-in-progress: true
     permissions:
       contents: read
@@ -180,8 +181,8 @@ jobs:
       - uses: ./.github/actions/remove-preview
         with:
           pr: ${{ needs.resolve.outputs.pr }}
-          coolify-app: ${{ matrix.app.coolifyApp }}
-          image: ${{ matrix.app.image }}
+          coolify-app: ${{ fromJSON(needs.resolve.outputs.config)[matrix.app].coolifyApp }}
+          image: ${{ fromJSON(needs.resolve.outputs.config)[matrix.app].image }}
           coolify-url: ${{ vars.COOLIFY_API_URL }}
           coolify-token: ${{ secrets.COOLIFY_PREVIEW_TOKEN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}

@@ -132,6 +132,7 @@ jobs:
     outputs:
       all: ${{ steps.apps.outputs.all }}
       deployed: ${{ steps.apps.outputs.deployed }}
+      config: ${{ steps.apps.outputs.config }}
     steps:
       - uses: actions/checkout@v7
 
@@ -139,11 +140,10 @@ jobs:
         run: |
           node -e '
             const apps = require("./deploy/apps.json");
-            const deployed = Object.entries(apps)
-              .filter(([, app]) => app.deploy)
-              .map(([name, app]) => ({ name, ...app }));
+            const deployed = Object.keys(apps).filter((name) => apps[name].deploy);
             console.log(`all=${JSON.stringify(Object.keys(apps))}`);
             console.log(`deployed=${JSON.stringify(deployed)}`);
+            console.log(`config=${JSON.stringify(apps)}`);
           ' >> "$GITHUB_OUTPUT"
 
   playwright-version:
@@ -400,9 +400,9 @@ jobs:
 
   # Each app in deploy/apps.json with `deploy: true`, to its own subdomain.
   deploy:
-    # Name it by the app alone: unnamed, GitHub lists every field of
-    # matrix.app in the job name and truncates it.
-    name: deploy (${{ matrix.app.name }})
+    # The matrix is app names and each app's settings come from `config`,
+    # so GitHub's default name reads `deploy (react-router)`, and plain
+    # `deploy` when skipped (a `name:` template would show unevaluated).
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     needs: [apps, migrate-prod]
@@ -418,11 +418,11 @@ jobs:
     # replaces the second's pending run (shown as cancelled) and main's
     # latest still ships.
     concurrency:
-      group: production-${{ matrix.app.name }}
+      group: production-${{ matrix.app }}
       cancel-in-progress: false
     env:
-      IMAGE_NAME: ${{ matrix.app.image }}
-      APP_URL: https://${{ matrix.app.host }}
+      IMAGE_NAME: ${{ fromJSON(needs.apps.outputs.config)[matrix.app].image }}
+      APP_URL: https://${{ fromJSON(needs.apps.outputs.config)[matrix.app].host }}
     permissions:
       contents: read
       packages: write
@@ -455,10 +455,10 @@ jobs:
           context: .
           push: true
           tags: ${{ env.IMAGE_NAME }}:latest
-          cache-from: type=gha,scope=${{ matrix.app.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.app.name }}
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
           build-args: |
-            APP=${{ matrix.app.name }}
+            APP=${{ matrix.app }}
             VITE_SUPABASE_URL=${{ secrets.SUPABASE_URL }}
             VITE_SUPABASE_PUBLISHABLE_DEFAULT_KEY=${{ secrets.SUPABASE_ANON_KEY }}
             VITE_SENTRY_DSN=${{ secrets.VITE_SENTRY_DSN }}
@@ -469,7 +469,7 @@ jobs:
 
       - name: Trigger Coolify deploy
         run: |
-          curl -X POST "${{ secrets[matrix.app.coolifyWebhookSecret] }}" \
+          curl -X POST "${{ secrets[fromJSON(needs.apps.outputs.config)[matrix.app].coolifyWebhookSecret] }}" \
             -H "Authorization: Bearer ${{ secrets.COOLIFY_TOKEN }}" \
             -w "\nHTTP Status: %{http_code}\n" \
             -f
