@@ -735,12 +735,14 @@ quick-login users. Each preview gets its own pair, named after its host:
   seeds the same in-memory data as `pnpm dev`. Sign in on `/login` with the
   quick-login shortcuts (any password works).
 - **Production dependencies only.** `build:preview` bundles `msw` into the
-  server (`ssr.noExternal` in `vite.config.ts`), so the image installs
-  `--prod` like production. A preview's `pnpm deploy` copies about 150
+  server (`ssr.noExternal` in `vite.config.ts`; html-first bundles it into
+  `dist/preview-mocks.js`), so the image installs `--prod` like production.
+  A preview's `pnpm deploy` copies about 150
   packages instead of about 780, which keeps the image small and
   the build's slowest step short. msw's interceptors load `llhttp.wasm` from beside their own module, a
-  path the bundler can't follow, so a small plugin in `vite.config.ts` emits
-  it next to the chunk that ends up with that code. CI's `pnpm-deploy` job
+  path the bundler can't follow, so a small plugin both apps share,
+  [packages/mocks/vite.ts](packages/mocks/vite.ts), emits it next to the
+  chunk that ends up with that code. CI's `pnpm-deploy` job
   starts a preview build from a `--prod` install, so an msw upgrade that
   needs another file fails the PR instead of the preview.
 - Point the app's health check at `/version`. `/health` is behind the auth

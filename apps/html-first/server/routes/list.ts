@@ -395,13 +395,13 @@ async function listPage(c: ListContext, { dialog, status }: ListPageOptions = {}
   // Always rendered (empty without a palette) so a swap can update it.
   const palette = html`<style id="list-palette" data-swap>
     ${
-      loaded.themePrimary && loaded.themeSecondary
-        ? `:root:root {
+    loaded.themePrimary && loaded.themeSecondary
+      ? `:root:root {
           --palette-primary: ${toAdaptiveCss(loaded.themePrimary)};
           --palette-secondary: ${toAdaptiveCss(loaded.themeSecondary)};
         }`
-        : ""
-    }
+      : ""
+  }
   </style>`;
 
   return renderPage(c, {

@@ -2,12 +2,12 @@
 // in-memory mock `pnpm dev` runs as a separate server, so a preview needs no
 // per-PR setup. Only a preview signed in to the test project (backend.ts)
 // reaches a real one.
-// Data lives until the container restarts. Imported only in preview mode,
-// as msw is a dev dependency.
-import { http, passthrough } from "msw";
-import { setupServer } from "msw/node";
+// Data lives until the container restarts. Imported only in preview mode.
+// msw is a dev dependency, so it comes through the preview-mocks bundle too.
 import { mocks } from "./mocks.ts";
 import { canChooseBackend, supabaseConfig } from "./backend.ts";
+
+const { http, passthrough, setupServer } = mocks;
 
 // The mock handlers match any host (`*/rest/v1/…`), so a preview signed in
 // to the test project (backend.ts) would get mock answers. MSW uses the

@@ -27,7 +27,7 @@
     "@supabase/ssr": "0.12.7",
     "@supabase/supabase-js": "catalog:",
     "hono": "4.13.17",
-    "linkify-it": "^6.1.0",
+    "linkify-it": "^6.1.2",
     "valibot": "catalog:"
   },
   "devDependencies": {
@@ -36,10 +36,10 @@
     "@shorpin/mocks": "workspace:*",
     "@types/node": "catalog:",
     "@vite-pwa/assets-generator": "2.0.0",
-    "concurrently": "10.0.6",
+    "concurrently": "10.1.0",
     "msw": "catalog:",
     "typescript": "catalog:",
-    "vite": "8.3.5",
-    "vitest": "5.0.5"
+    "vite": "catalog:",
+    "vitest": "5.1.2"
   }
 }

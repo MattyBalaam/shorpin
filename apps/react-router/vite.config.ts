@@ -2,45 +2,12 @@ import { reactRouter } from "@react-router/dev/vite";
 import { type SentryReactRouterBuildOptions, sentryReactRouter } from "@sentry/react-router/vite";
 import { vanillaExtractPlugin } from "@vanilla-extract/vite-plugin";
 import { visualizer } from "rollup-plugin-visualizer";
-import { readFile } from "node:fs/promises";
-import { dirname, join, posix } from "node:path";
 import { msw } from "msw/vite";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig } from "vite";
+import { mswLlhttpWasm } from "@shorpin/mocks/vite";
 import babel from "@rolldown/plugin-babel";
 import devtoolsJson from "vite-plugin-devtools-json";
 import { VitePWA } from "vite-plugin-pwa";
-
-// Preview builds bundle msw into the server, so the image needs only
-// production dependencies (README "Preview behaviour"). msw's interceptors
-// read a WebAssembly HTTP parser from beside their own module, at
-// `new URL("./llhttp/llhttp.wasm", import.meta.url)`, which the bundler can't
-// follow. Emit it next to whichever server chunk ended up with that code.
-function mswLlhttpWasm(): Plugin {
-  const wasmPath = "./llhttp/llhttp.wasm";
-
-  return {
-    name: "shorpin:msw-llhttp-wasm",
-    applyToEnvironment: (environment) => environment.name === "ssr",
-    async generateBundle(_options, bundle) {
-      const chunk = Object.values(bundle).find(
-        (file) => file.type === "chunk" && file.code.includes(`"${wasmPath}"`),
-      );
-      if (!chunk) return;
-
-      const mswEntry = await this.resolve("msw");
-      const interceptors = mswEntry && (await this.resolve("@mswjs/interceptors", mswEntry.id));
-      if (!interceptors) {
-        this.error(`Can't resolve @mswjs/interceptors to copy ${wasmPath}`);
-      }
-
-      this.emitFile({
-        type: "asset",
-        fileName: posix.join(posix.dirname(chunk.fileName), wasmPath),
-        source: await readFile(join(dirname(interceptors.id), wasmPath)),
-      });
-    },
-  };
-}
 
 const sentryConfig: SentryReactRouterBuildOptions = {
   org: process.env.SENTRY_ORG,

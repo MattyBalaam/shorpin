@@ -8,7 +8,8 @@
     "./db": "./db.ts",
     "./handlers": "./handlers.ts",
     "./seed": "./seed.ts",
-    "./seed-data": "./seed-data.ts"
+    "./seed-data": "./seed-data.ts",
+    "./vite": "./vite.ts"
   },
   "scripts": {
     "start": "node server.ts",
@@ -24,6 +25,7 @@
     "@shorpin/database": "workspace:*",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vite": "catalog:"
   }
 }

@@ -1,7 +1,7 @@
 // Throwaway test-project users per preview, for the login page's one-click
 // sign-in: an owner and a collaborator, seeded with the same demo data as the
 // mock (@shorpin/mocks/seed-data). Needs TEST_SUPABASE_SERVICE_ROLE_KEY at runtime
-// (env.ts). .github/workflows/preview-user-cleanup.yml deletes both when the
+// (env.ts). .github/workflows/preview-cleanup.yml deletes both when the
 // PR closes; that cascades to their lists, items and memberships.
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Context } from "hono";
