@@ -42,7 +42,7 @@
   "packageManager": "pnpm@9.10.0+sha512.73a29afa36a0d092ece5271de5177ecbf8318d454ecd701343131b8ebc0c1a91c487da46ab77c8e596d6acf1461e3594ced4becedf8921b074fbd8653ed7051c",
   "pnpm": {
     "overrides": {
-      "vite-plugin-devtools-json>vite": "8.4.3",
+      "vite-plugin-devtools-json>vite": "8.4.5",
       "playwright-core": "1.66.0",
       "uuid": "^14.0.2",
       "@rollup/pluginutils": "5.5.1",
