@@ -587,6 +587,11 @@ on the login page, with a one-click user per preview.
   the concurrency group `preview-<pr>-<app>`, so a newer push, an untick or
   the PR closing cancels a build still running, and a cancelled build can't
   bring a removed preview back.
+- **Layer cache is best-effort.** Runs started by ticking the box
+  (`issue_comment`) get a cache token that can read but not write, so their
+  cache write is refused. `cache-to` sets `ignore-error=true` so that doesn't
+  fail a build whose image is already pushed; `pull_request` runs still write
+  the cache.
 - **Image clean-up.** The `shorpin-preview` package only holds previews, so
   removing one also deletes the package's untagged versions, which each
   rebuild of a tag leaves behind
