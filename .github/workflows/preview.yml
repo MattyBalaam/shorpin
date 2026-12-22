@@ -111,6 +111,9 @@ jobs:
 
       # Reads main's layer cache as well as its own. No VITE_SUPABASE_* or
       # Sentry DSN: previews use the mock or the e2e test project, never prod.
+      # issue_comment runs (ticking the box) get a read-only cache token, so
+      # the cache write may be refused; ignore-error keeps that from failing
+      # a build that has already pushed its image.
       - name: Build and push
         uses: docker/build-push-action@v7
         with:
@@ -125,7 +128,7 @@ jobs:
           cache-from: |
             type=gha,scope=${{ matrix.app }}
             type=gha,scope=preview-${{ matrix.app }}
-          cache-to: type=gha,mode=max,scope=preview-${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=preview-${{ matrix.app }},ignore-error=true
           build-args: |
             APP=${{ matrix.app }}
             BUILD_SCRIPT=build:preview
