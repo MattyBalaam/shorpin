@@ -623,6 +623,15 @@ on the login page, with a one-click user per preview.
    only; change all three together. Another app's previews need their own
    previews app with a template such as
    `{{pr_id}}-html.shorpin.matthewbalaam.co.uk`, which stays one label deep.
+   Also give the app itself an `https://` domain, such as
+   `https://previews.shorpin.matthewbalaam.co.uk`, in place of the
+   `http://…sslip.io` one Coolify generates, and turn on its protocol
+   redirect. A preview's domain takes its scheme from the app's, so with an
+   `http://` domain Traefik routes previews over HTTP only: the HTTPS host
+   gets Traefik's default certificate and "Site not available", and the
+   workflow's wait for `/version` times out. A preview keeps the domain it
+   was created with, so after changing this, edit any existing preview's
+   domain under **Preview Deployments** and redeploy it.
 4. **Wildcard DNS.** Add an `A` record for `*.shorpin.matthewbalaam.co.uk`
    pointing at the same public IP as the production domain. Traefik requests a
    Let's Encrypt certificate per preview host over HTTP-01, so no wildcard
@@ -634,7 +643,13 @@ on the login page, with a one-click user per preview.
    **runtime-only** variable (never `VITE_`-prefixed): the test project's
    service role key, for the one-click preview user. Don't add
    `VITE_SUPABASE_*` or `VITE_SENTRY_DSN`: previews must never point at
-   production or report to its Sentry project.
+   production or report to its Sentry project. Coolify only runs the image
+   CI built, so build-time variables set there do nothing: the `VITE_*`
+   values are fixed into the bundle in Actions. The app's **Production**
+   variables are unused too, since the app itself is never deployed.
+   Coolify variables don't carry over to a new app, so check this value
+   against the test project when recreating it: a wrong key shows as
+   "Invalid API key" on the one-click sign-in.
 6. **Repo settings.** Add the `COOLIFY_API_URL` variable (the Coolify
    dashboard's URL) and the `COOLIFY_PREVIEW_TOKEN` secret: a Coolify API
    token with **deploy** and **write**, which creating a preview or changing
