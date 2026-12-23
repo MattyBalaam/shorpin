@@ -1,3 +1,4 @@
+// Touched to time a cached Coolify build (#208); not for merging.
 export async function loader() {
   const hash = import.meta.env.VITE_GIT_HASH ?? "unknown";
   const pr = import.meta.env.VITE_PR_NUMBER || null;
