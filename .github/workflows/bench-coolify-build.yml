@@ -1,0 +1,148 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: Benchmark Coolify build
+
+# Not for merging. Times a preview built from Git on the Coolify host, as
+# previews were before #200, to compare with building it in CI (preview.yml).
+# pull_request runs use the PR's own copy of this file, so it only ever runs
+# on PRs that contain it, and builds that PR.
+#
+# - Opening (or reopening) the PR builds with --no-cache: the worst case.
+# - Each push builds with the host's layer cache: the everyday case. It needs
+#   a new commit, because Coolify skips the build when it already has the
+#   commit's image.
+#
+# Results go to the job summary. The preview is removed afterwards.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+# Adds pipefail, so a failed curl isn't hidden by the jq after it.
+defaults:
+  run:
+    shell: bash
+
+# preview.yml's group: both methods serve a PR on the same host, so they
+# must not run at once. Ticking the preview box cancels a benchmark.
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}-react-router
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    # Builds on the old host took up to an hour.
+    timeout-minutes: 100
+    env:
+      # shorpin-previews, the Git-built app that preview.yml's app replaced.
+      API: ${{ vars.COOLIFY_API_URL }}/api/v1
+      APP_UUID: b5wvjxwxtmjdyruraclgrqy4
+      PR: ${{ github.event.pull_request.number }}
+      SHA: ${{ github.event.pull_request.head.sha }}
+      FORCE: ${{ github.event.action != 'synchronize' }}
+      # Deploy and write, which opening a preview needs.
+      TOKEN: ${{ secrets.COOLIFY_PREVIEW_TOKEN }}
+      # Reads a deployment's status, which TOKEN may not be allowed to.
+      READ_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+    steps:
+      # Fails before anything is built if the status can't be read. Also
+      # shows how long the app's earlier builds took.
+      - name: Read earlier builds
+        run: |
+          status=$(curl -sS -o history.json -w '%{http_code}' \
+            -H "Authorization: Bearer $READ_TOKEN" -H "Accept: application/json" \
+            "$API/deployments/applications/$APP_UUID?take=20")
+          if [ "$status" != 200 ]; then
+            echo "::error::Reading deployments: Coolify answered $status: $(jq -r '.message // empty' history.json)"
+            exit 1
+          fi
+          {
+            echo "### Earlier builds of this app"
+            echo
+            echo "| PR | Status | Queued at | Minutes |"
+            echo "| --- | --- | --- | --- |"
+            jq -r '
+              def t: sub("\\.[0-9]+"; "") | sub(" "; "T") | rtrimstr("Z") | rtrimstr("+00:00") + "Z" | fromdate;
+              (.deployments // .)[]
+              | (try ((((.finished_at | t) - (.created_at | t)) / 6 | round) / 10) catch "?") as $minutes
+              | "| \(.pull_request_id) | \(.status) | \(.created_at) | \($minutes) |"
+            ' history.json
+            echo
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Build on Coolify
+        run: |
+          start=$(date +%s)
+          status=$(curl -sS -o deploy.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $TOKEN" -H "Accept: application/json" \
+            --json "$(jq -n --argjson pr "$PR" --arg sha "$SHA" --argjson force "$FORCE" \
+              '{pull_request_id: $pr, commit: $sha, force: $force}')" \
+            "$API/applications/$APP_UUID/previews")
+          id=$(jq -r '.deployment_uuid // empty' deploy.json)
+          if [ -z "$id" ]; then
+            echo "::error::Starting the build: Coolify answered $status: $(jq -c '{message, errors}' deploy.json)"
+            exit 1
+          fi
+          echo "DEPLOYMENT=$id" >> "$GITHUB_ENV"
+
+          building=""
+          state=""
+          while true; do
+            # A failed poll keeps the last state and tries again.
+            state=$(curl -fsS --max-time 10 \
+              -H "Authorization: Bearer $READ_TOKEN" -H "Accept: application/json" \
+              "$API/deployments/$id" | jq -r .status) || state="${state:-unknown}"
+            now=$(date +%s)
+            [ "$state" != queued ] && [ -z "$building" ] && building=$now
+            echo "$((now - start))s: $state"
+            case "$state" in
+              finished) break ;;
+              failed | cancelled*)
+                echo "::error::The build $state after $((now - start))s. Its log is in Coolify, deployment $id."
+                exit 1
+                ;;
+            esac
+            sleep 5
+          done
+          echo "DEPLOYMENT=" >> "$GITHUB_ENV"
+
+          # A Git build doesn't know its hash, so this only checks it's up.
+          live=""
+          for _ in $(seq 1 60); do
+            if curl -fsS --max-time 10 -o /dev/null "https://$PR.shorpin.matthewbalaam.co.uk/version"; then
+              live=$(($(date +%s) - start))
+              break
+            fi
+            sleep 5
+          done
+
+          {
+            echo "### Coolify build of \`${SHA:0:7}\`"
+            echo
+            echo "| Cache | Queued | Clone, build and start | Request to live |"
+            echo "| --- | --- | --- | --- |"
+            echo "| $([ "$FORCE" = true ] && echo "cold (--no-cache)" || echo "warm") | $((building - start))s | $((now - building))s | ${live:-not live}${live:+s} |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          [ -n "$live" ] || { echo "::error::Built, but the preview never answered"; exit 1; }
+
+      # A build left running would keep loading the host production runs on.
+      - name: Cancel an unfinished build
+        if: always() && env.DEPLOYMENT != ''
+        run: |
+          curl -sS -o /dev/null -w 'Coolify answered %{http_code}\n' -X POST \
+            -H "Authorization: Bearer $TOKEN" -H "Accept: application/json" \
+            "$API/deployments/$DEPLOYMENT/cancel"
+
+      # Frees the PR's host for preview.yml.
+      - name: Remove the preview
+        if: always()
+        run: |
+          status=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE \
+            -H "Authorization: Bearer $TOKEN" -H "Accept: application/json" \
+            "$API/applications/$APP_UUID/previews/$PR")
+          case "$status" in
+            2* | 404) echo "Removed ($status)" ;;
+            *) echo "::warning::Coolify answered $status. Delete the preview of #$PR by hand in shorpin-previews." ;;
+          esac
