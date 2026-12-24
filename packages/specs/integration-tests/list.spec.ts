@@ -1299,8 +1299,8 @@ test("reordering items does not create unread or new markers for self", async ({
       );
 
   // Guard against the selector silently matching nothing again: each row has
-  // an "Edit <value>" button. Poll so the clientLoader HydrateFallback (skeleton)
-  // resolves before we assert the initial order.
+  // an "Edit <value>" button. Poll, since an app may render the rows only
+  // once its data has loaded on the client.
   await expect
     .poll(getEditOrder)
     .toEqual([
