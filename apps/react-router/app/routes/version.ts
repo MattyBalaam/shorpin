@@ -1,4 +1,4 @@
-// Touched to time cached Coolify builds (#208, new PR); not for merging.
+// Touched to time cached Coolify builds (#208, new PR, run 2); not for merging.
 export async function loader() {
   const hash = import.meta.env.VITE_GIT_HASH ?? "unknown";
   const pr = import.meta.env.VITE_PR_NUMBER || null;

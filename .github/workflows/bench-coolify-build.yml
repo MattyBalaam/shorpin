@@ -98,6 +98,13 @@ jobs:
             exit 1
           fi
 
+          # /version answers whatever was built. These only show up when the
+          # build got BUILD_SCRIPT and VITE_TEST_SUPABASE_* from Coolify.
+          curl -sS --max-time 20 -o login.html -w 'login: %{http_code}\n' "${URL%/version}/login"
+          for text in "Mocks enabled" "Backend"; do
+            grep -q "$text" login.html && echo "login: has '$text'" || echo "::warning::login: no '$text'"
+          done
+
           {
             echo "### Coolify build of \`${SHA:0:7}\`"
             echo
