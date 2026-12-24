@@ -583,6 +583,9 @@ on the login page, with a one-click user per preview.
   show the commit, so a branch whose Dockerfile predates this fails with a
   message to merge main. `/version` has no commit date or branch name in
   previews.
+- **One build per commit.** Coolify reuses the image it already has for a
+  commit, so after changing a build variable or setting there, push a new
+  commit; ticking the box again isn't enough.
 - **Opt-in, from a checkbox.** Most PRs don't need a preview, so none are
   built until someone asks. A ticked box is an edit to the bot's comment
   (`issue_comment`), which runs main's copy of `preview.yml` with the repo's
