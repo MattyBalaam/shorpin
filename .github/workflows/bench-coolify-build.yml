@@ -6,10 +6,10 @@ name: Benchmark Coolify build
 # pull_request runs use the PR's own copy of this file, so it only ever runs
 # on PRs that contain it, and builds that PR.
 #
-# - Opening (or reopening) the PR builds with --no-cache: the worst case.
-# - Each push builds with the host's layer cache: the everyday case. It needs
-#   a new commit, because Coolify skips the build when it already has the
-#   commit's image.
+# Every run may use the host's layer cache, so opening a PR times how much a
+# new PR reuses from others. Set FORCE to true to time a --no-cache build.
+# Each run needs a new commit, because Coolify skips the build when it already
+# has the commit's image.
 #
 # Results go to the job summary. The preview is removed afterwards.
 on:
@@ -40,7 +40,7 @@ jobs:
       APP_UUID: b5wvjxwxtmjdyruraclgrqy4
       PR: ${{ github.event.pull_request.number }}
       SHA: ${{ github.event.pull_request.head.sha }}
-      FORCE: ${{ github.event.action != 'synchronize' }}
+      FORCE: false
       URL: https://${{ github.event.pull_request.number }}.shorpin.matthewbalaam.co.uk/version
       TOKEN: ${{ secrets.COOLIFY_PREVIEW_TOKEN }}
     steps:
