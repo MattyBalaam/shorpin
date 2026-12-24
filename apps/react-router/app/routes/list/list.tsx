@@ -41,7 +41,7 @@ import {
 import { withStaleVersionRetry } from "~/lib/version-guard.client";
 import type { Route } from "./+types/list";
 import type { BinOutletContext } from "./bin";
-import { zList } from "./data";
+import { addsNewItem, zList } from "./data";
 
 export { action, loader } from "./list.server";
 
@@ -131,7 +131,8 @@ async function queueOfflineEdit(slug: string, request: Request) {
   }
 
   const currentItems = result.output.items;
-  const toAdd = Boolean(result.output.new);
+  // Same rule as the server action: only an add adds `new` (see addsNewItem).
+  const toAdd = addsNewItem(formData) && Boolean(result.output.new);
 
   if (toAdd && result.output.new) {
     currentItems.push({
@@ -157,7 +158,7 @@ async function queueOfflineEdit(slug: string, request: Request) {
   return {
     queuedOffline: true,
     lastResult: report(submission, {
-      reset: toAdd && Boolean(result.output.new),
+      reset: toAdd,
       targetValue: {
         ...submission.payload,
         new: toAdd ? "" : (result.output.new ?? ""),
@@ -784,11 +785,13 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
         className={styles.form}
         onSubmitCapture={applyPickedTag}
       >
-        {/* hidden submit button captures Enter key presses to add a new item.
-            submitAction is a plain (non-reserved) field used only to tell
-            client-side "was this particular submission an add" for the
-            pendingItem skeleton and Add spinner below — the server infers add
-            purely from fields.new having a value. */}
+        {/* hidden submit button captures Enter key presses to add a new item,
+            with or without JS: as the form's first submit button, it's the
+            one implicit submission presses. submitAction is a plain
+            (non-reserved) field that says "this submission is an add": the
+            server and the offline queue add fields.new only then (see
+            addsNewItem in data.ts), and it drives the pendingItem skeleton
+            and Add spinner below. */}
         <VisuallyHidden>
           <button type="submit" name={SUBMIT_ACTION} value="add">
             Update

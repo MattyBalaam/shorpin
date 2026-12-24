@@ -274,6 +274,65 @@ test("an item added as 'text [tag]' shows its tag, which the modal edits", async
   await expect(row.getByText("tag: dairy")).toHaveCount(0);
 });
 
+// The add box sits inside the list form, which every save submits whole. Its
+// text used to go along on an edit or delete, and the server added it: a
+// duplicate when an add was still clearing, or text the user never added.
+test("text left in the add box isn't added by an edit or a delete", async ({ page, ctx }) => {
+  await login(page, ctx.ownerEmail);
+  await openList(page, "shopping");
+
+  await page.getByLabel("New item").fill("Not added yet");
+
+  await page.getByRole("button", { name: "Edit Milk" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit item" });
+  await dialog.getByLabel("Item").fill("Semi-skimmed milk");
+  const edited = shoppingSaved(page);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await edited;
+
+  const deleted = shoppingSaved(page);
+  await page.getByRole("button", { name: "Delete Bread" }).click();
+  await deleted;
+
+  // Still there to add on purpose.
+  await expect(page.getByLabel("New item")).toHaveValue("Not added yet");
+
+  await openList(page, "shopping");
+  await expect(page.getByLabel("Edit Semi-skimmed milk")).toBeVisible();
+  await expect(page.getByLabel("Edit Bread")).toHaveCount(0);
+  await expect(page.getByLabel("Edit Not added yet")).toHaveCount(0);
+});
+
+// Adding is a plain form post, so it works before (or without) hydration:
+// the Add button and Enter both send submitAction=add, which is what the
+// server adds `new` on.
+test("without JavaScript, Add and Enter still add items", async ({ browser, page, ctx }) => {
+  await login(page, ctx.ownerEmail);
+  const noJsContext = await browser.newContext({
+    baseURL,
+    javaScriptEnabled: false,
+    storageState: await page.context().storageState(),
+  });
+  try {
+    const noJsPage = await noJsContext.newPage();
+    await noJsPage.goto(listPath("shopping"));
+
+    await noJsPage.getByLabel("New item").fill("Clicked butter");
+    await noJsPage.getByRole("button", { name: "Add" }).click();
+    await expect(noJsPage.getByLabel("Edit Clicked butter")).toBeVisible();
+
+    await noJsPage.getByLabel("New item").fill("Entered jam");
+    await noJsPage.getByLabel("New item").press("Enter");
+    await expect(noJsPage.getByLabel("Edit Entered jam")).toBeVisible();
+
+    await noJsPage.goto(listPath("shopping"));
+    await expect(noJsPage.getByLabel("Edit Clicked butter")).toHaveCount(1);
+    await expect(noJsPage.getByLabel("Edit Entered jam")).toHaveCount(1);
+  } finally {
+    await noJsContext.close();
+  }
+});
+
 // On iOS, tapping an option blurs the input before the click lands, which
 // used to close the list and let the click fall through to the dialog,
 // closing it without saving.

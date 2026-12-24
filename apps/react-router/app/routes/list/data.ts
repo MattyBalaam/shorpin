@@ -1,4 +1,18 @@
 import * as v from "valibot";
+import { SUBMIT_ACTION } from "~/components/button/use-is-submitting";
+
+/**
+ * Whether a list submission adds its `new` value: only the Add button (which
+ * Enter in the add box presses too, JS or not) and the bin's undelete. The
+ * add box is a field of the list form, which every other save (edit, delete,
+ * reorder, Group, colours) submits whole, so its text rides along on those
+ * too, and must not be added: it may be a draft never meant to be added, or
+ * a second copy of an add whose box hadn't cleared yet.
+ */
+export function addsNewItem(formData: FormData) {
+  const submitAction = formData.get(SUBMIT_ACTION);
+  return submitAction === "add" || submitAction === "undelete";
+}
 
 const zItem = v.object({
   id: v.pipe(v.string(), v.uuid()),
