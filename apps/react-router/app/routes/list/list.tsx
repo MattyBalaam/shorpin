@@ -41,7 +41,7 @@ import {
 import { withStaleVersionRetry } from "~/lib/version-guard.client";
 import type { Route } from "./+types/list";
 import type { BinOutletContext } from "./bin";
-import { zList } from "./data";
+import { addsNewItem, zList } from "./data";
 
 export { action, loader } from "./list.server";
 
@@ -131,7 +131,8 @@ async function queueOfflineEdit(slug: string, request: Request) {
   }
 
   const currentItems = result.output.items;
-  const toAdd = Boolean(result.output.new);
+  // Same rule as the server action: only an add adds `new` (see addsNewItem).
+  const toAdd = addsNewItem(formData) && Boolean(result.output.new);
 
   if (toAdd && result.output.new) {
     currentItems.push({
@@ -157,7 +158,7 @@ async function queueOfflineEdit(slug: string, request: Request) {
   return {
     queuedOffline: true,
     lastResult: report(submission, {
-      reset: toAdd && Boolean(result.output.new),
+      reset: toAdd,
       targetValue: {
         ...submission.payload,
         new: toAdd ? "" : (result.output.new ?? ""),
@@ -417,18 +418,16 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
     defaultValue,
     lastResult,
     shouldValidate: "onBlur",
-    // The add box has no `name` (see its input below), so only this path
-    // puts its text in `new`. Give every add a client-generated id (see
-    // toIdempotentAdd in list.server.ts) so a retried or offline-queued add
-    // can't duplicate. Set here rather than as a hidden input, since
-    // reorder/delete submit the whole form and would carry a stale id along.
+    // Give every add a client-generated id (see toIdempotentAdd in
+    // list.server.ts) so a retried or offline-queued add can't duplicate.
+    // Set here rather than as a hidden input, since reorder/delete submit
+    // the whole form and would carry a stale id along.
     onSubmit(event) {
       const { submitter } = event.nativeEvent as SubmitEvent;
       const addData = new FormData(event.currentTarget, submitter);
       if (addData.get(SUBMIT_ACTION) !== "add") return;
 
       event.preventDefault();
-      addData.set(fields.new.name, newInputRef.current?.value ?? "");
       addData.set(fields.newId.name, crypto.randomUUID());
       void submit(addData, { method: "POST" });
     },
@@ -702,14 +701,6 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
   // adding a run of items with one tag.
   const [newTag, setNewTag] = useState("");
 
-  // The add box isn't a Conform field, so Conform's reset after an add (the
-  // action's `reset`, online or queued offline) doesn't reach it: clear it
-  // here instead. Other saves leave it alone, so text typed but not yet added
-  // stays put.
-  useEffect(() => {
-    if (lastResult?.reset && newInputRef.current) newInputRef.current.value = "";
-  }, [lastResult]);
-
   // The tag combobox has no name of its own: before the form is read, its tag
   // is folded into the typed value as `[tag]` (see item-tag.ts), so every
   // add path (online, queued offline, replay) carries it unchanged.
@@ -794,11 +785,13 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
         className={styles.form}
         onSubmitCapture={applyPickedTag}
       >
-        {/* hidden submit button captures Enter key presses to add a new item.
-            submitAction is a plain (non-reserved) field used only to tell
-            client-side "was this particular submission an add" for the
-            pendingItem skeleton and Add spinner below — the server infers add
-            purely from fields.new having a value. */}
+        {/* hidden submit button captures Enter key presses to add a new item,
+            with or without JS: as the form's first submit button, it's the
+            one implicit submission presses. submitAction is a plain
+            (non-reserved) field that says "this submission is an add": the
+            server and the offline queue add fields.new only then (see
+            addsNewItem in data.ts), and it drives the pendingItem skeleton
+            and Add spinner below. */}
         <VisuallyHidden>
           <button type="submit" name={SUBMIT_ACTION} value="add">
             Update
@@ -842,11 +835,9 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
             <VisuallyHidden>
               <label htmlFor={fields.new.id}>New item</label>
             </VisuallyHidden>
-            {/* No `name`: this sits inside the list form, which every save
-                submits whole, and the server adds any non-empty `new`. Only
-                the add path (onSubmit above) copies the text into `new`. */}
             <input
               ref={newInputRef}
+              name={fields.new.name}
               id={fields.new.id}
               autoFocus
               autoComplete="off"
