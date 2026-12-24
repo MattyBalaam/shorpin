@@ -568,8 +568,8 @@ redirect setup. They can also offer the e2e **test** Supabase project, picked
 on the login page, with a one-click user per preview.
 
 - **Built on the Coolify host, unlike production.** Its layer cache is on its
-  own disk, so a code change is live in about 45 seconds and a new PR's first
-  build in about 52, against about 155 when Actions built an image for the
+  own disk, so a code change is live 45 to 75 seconds after the build starts,
+  even in a new PR, against about 155 when Actions built an image for the
   host to pull. A dependency change still takes about 3 minutes. This relies
   on the Dockerfile's cached dependencies stage and on the **Advanced**
   settings below. Previews were built in CI for a while (#200) because the
