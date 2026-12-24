@@ -461,6 +461,16 @@ The client Sentry SDK (~60 KB gzipped with tracing, plus ~40 KB for replay when 
 
 Trade-offs: the pageload trace starts late, and an error's replay starts at the error, without the lead-up Sentry's on-error buffer would keep (that buffer needs replay loaded in every session from the start). Errors are captured either way. Server-side Sentry (`entry.server.tsx`, `instrument.server.mjs`) is unaffected.
 
+### Client chunk inlining
+
+The client build copies shared chunks under 4 KiB into the chunks that use them (Rolldown's `output.codeSplitting.inlineChunks`, set in `environments.client` of `apps/react-router/vite.config.ts`). A first load fetches about half as many JS files (home: 38 → 21) and was about 30% faster in throttled tests, for ~5 KiB more gzip per first load and ~9% more JS in total.
+
+- Inlining turns on `output.strictExecutionOrder`, which accounts for most of the extra bytes.
+- Rolldown ignores `manualChunks` once `codeSplitting` is set, so the `framework` / `vendor-supabase` split is a `codeSplitting.groups` entry. Those chunks are never inlined, so they stay cached across app-only deploys.
+- Larger `maxSize` values removed few more files and duplicated much more code. If navigation and returning visitors matter more than first load, `maxSize: 8 * 1024, maxDuplicatedSize: 4 * 1024` trades 4 more files on first load for ~8 KiB less JS in total.
+- The server build doesn't inline: it makes no browser requests.
+- Needs Vite ≥ 8.4.4 (Rolldown ≥ 1.5.0); keep `@rolldown/binding-linux-x64-gnu` on the Rolldown version Vite uses.
+
 ### Page header
 
 Each page under the app layout renders its own [`<PageHeader>`](apps/react-router/app/components/page-header/page-header.tsx), passing its actions (Sign out and pending sign-ups on home; Style, Colours and Group on a list). The layout used to render the breadcrumbs, with each page's actions placed separately in the same grid cell, so neither made room for the other and a long list name ran under the buttons.
