@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-action.json
 name: Remove preview
-description: Deletes one app's PR preview from Coolify and its image from GHCR (README "PR preview deployments").
+description: Deletes one app's PR preview from Coolify (README "PR preview deployments").
 
 inputs:
   pr:
@@ -9,17 +9,11 @@ inputs:
   coolify-app:
     description: UUID of the app's Coolify previews app
     required: true
-  image:
-    description: Preview image, ghcr.io/<owner>/<package>
-    required: true
   coolify-url:
     description: Coolify base URL
     required: true
   coolify-token:
     description: Coolify API token with write access
-    required: true
-  github-token:
-    description: Token with packages:write
     required: true
 
 runs:
@@ -41,28 +35,3 @@ runs:
           404) echo "::notice::#$PR had no preview, nothing to remove." ;;
           *) echo "::error::Coolify answered $status"; exit 1 ;;
         esac
-
-    # Also deletes untagged versions: each push of pr-<n> leaves the previous
-    # one untagged, and nothing else lives in this package.
-    - name: Delete the image
-      shell: bash
-      env:
-        PR: ${{ inputs.pr }}
-        IMAGE: ${{ inputs.image }}
-        GH_TOKEN: ${{ inputs.github-token }}
-      run: |
-        path=${IMAGE#ghcr.io/}
-        owner=${path%%/*}
-        package=${path#*/}
-        versions="/users/$owner/packages/container/$package/versions"
-        ids=$(gh api --paginate "$versions" \
-          --jq ".[] | select((.metadata.container.tags | index(\"pr-$PR\")) or (.metadata.container.tags | length == 0)) | .id") || {
-          echo "::warning::Couldn't list the versions of $IMAGE"
-          exit 0
-        }
-        if [ -z "$ids" ]; then
-          echo "::notice::No pr-$PR image, nothing to delete."
-        fi
-        for id in $ids; do
-          gh api -X DELETE "$versions/$id" >/dev/null || echo "::warning::Couldn't delete version $id of $IMAGE"
-        done

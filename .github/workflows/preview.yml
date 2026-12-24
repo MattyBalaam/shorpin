@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
 name: Preview
 
-# Opt-in PR previews, built here and deployed to Coolify (README "PR preview
-# deployments"). Every PR gets a comment with a checkbox: ticking it builds
-# the PR into ghcr.io/…/shorpin-preview:pr-<n> and deploys it; later pushes
-# rebuild while it stays ticked; unticking it removes the preview.
-# preview-cleanup.yml removes it when the PR closes.
+# Opt-in PR previews, built from Git and run by Coolify (README "PR preview
+# deployments"). Every PR gets a comment with a checkbox: ticking it has
+# Coolify build and deploy the PR; later pushes rebuild while it stays ticked;
+# unticking it removes the preview. preview-cleanup.yml removes it when the PR
+# closes.
 #
 # issue_comment and workflow_dispatch run main's copy of this file, so
 # changes to how the box is handled only take effect once merged.
@@ -22,6 +22,11 @@ on:
 
 permissions: {}
 
+# Adds pipefail, so a failed curl isn't hidden by the jq after it.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   resolve:
     # Skip other comments' edits without starting the script.
@@ -37,7 +42,6 @@ jobs:
       action: ${{ steps.resolve.outputs.action }}
       pr: ${{ steps.resolve.outputs.pr }}
       sha: ${{ steps.resolve.outputs.sha }}
-      branch: ${{ steps.resolve.outputs.branch }}
       apps: ${{ steps.resolve.outputs.apps }}
       config: ${{ steps.resolve.outputs.config }}
     steps:
@@ -70,12 +74,10 @@ jobs:
       cancel-in-progress: true
     permissions:
       contents: read
-      packages: write
     env:
       PR: ${{ needs.resolve.outputs.pr }}
       SHA: ${{ needs.resolve.outputs.sha }}
       COOLIFY_URL: ${{ vars.COOLIFY_API_URL }}
-      IMAGE: ${{ fromJSON(needs.resolve.outputs.config)[matrix.app].image }}
       APP_UUID: ${{ fromJSON(needs.resolve.outputs.config)[matrix.app].coolifyApp }}
       PREVIEW_URL: ${{ fromJSON(needs.resolve.outputs.config)[matrix.app].url }}
     steps:
@@ -91,76 +93,76 @@ jobs:
         env:
           COOLIFY_TOKEN: ${{ secrets.COOLIFY_PREVIEW_TOKEN }}
 
-      # The PR's head, not the merge commit, so /version matches it.
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.SHA }}
-
-      - name: Resolve commit date
-        run: echo "COMMIT_DATE=$(git log -1 --format=%cI)" >> "$GITHUB_ENV"
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      # Reads main's layer cache as well as its own. No VITE_SUPABASE_* or
-      # Sentry DSN: previews use the mock or the e2e test project, never prod.
-      # issue_comment runs (ticking the box) get a read-only cache token, so
-      # the cache write may be refused; ignore-error keeps that from failing
-      # a build that has already pushed its image.
-      - name: Build and push
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          push: true
-          # One manifest per push, so removing a preview leaves nothing behind.
-          provenance: false
-          tags: ${{ env.IMAGE }}:pr-${{ env.PR }}
-          # Links the package to this repo, so this workflow's token can push
-          # to it and delete its versions.
-          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: |
-            type=gha,scope=${{ matrix.app }}
-            type=gha,scope=preview-${{ matrix.app }}
-          cache-to: type=gha,mode=max,scope=preview-${{ matrix.app }},ignore-error=true
-          build-args: |
-            APP=${{ matrix.app }}
-            BUILD_SCRIPT=build:preview
-            VITE_TEST_SUPABASE_URL=${{ secrets.E2E_SUPABASE_URL }}
-            VITE_TEST_SUPABASE_PUBLISHABLE_DEFAULT_KEY=${{ secrets.E2E_SUPABASE_ANON_KEY }}
-            VITE_GIT_HASH=${{ env.SHA }}
-            VITE_GIT_DATE=${{ env.COMMIT_DATE }}
-            VITE_PR_NUMBER=${{ env.PR }}
-            VITE_BRANCH=${{ needs.resolve.outputs.branch }}
-
-      # Creates the preview the first time and redeploys it after that.
-      - name: Deploy on Coolify
+      # Coolify builds the branch's own Dockerfile. One from before it read
+      # SOURCE_COMMIT can't tell /version its commit, so the wait would fail.
+      - name: Check the branch can be built on Coolify
         run: |
-          curl -fsS -X POST \
-            -H "Authorization: Bearer $COOLIFY_TOKEN" \
-            "$COOLIFY_URL/api/v1/deploy?uuid=$APP_UUID&pr=$PR&docker_tag=pr-$PR" \
-            -w "\nHTTP Status: %{http_code}\n"
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/$GITHUB_REPOSITORY/contents/Dockerfile?ref=$SHA" > Dockerfile
+          grep -q '^ARG SOURCE_COMMIT' Dockerfile || {
+            echo "::error::This branch's Dockerfile is too old for previews. Merge main into it."
+            exit 1
+          }
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      # Creates the preview the first time and replaces it after that.
+      - name: Start the build
+        run: |
+          status=$(curl -sS -o deploy.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $COOLIFY_TOKEN" -H "Accept: application/json" \
+            --json "$(jq -n --argjson pr "$PR" --arg sha "$SHA" '{pull_request_id: $pr, commit: $sha}')" \
+            "$COOLIFY_URL/api/v1/applications/$APP_UUID/previews")
+          id=$(jq -r '.deployment_uuid // empty' deploy.json)
+          if [ -z "$id" ]; then
+            echo "::error::Coolify answered $status: $(jq -c '{message, errors}' deploy.json)"
+            exit 1
+          fi
+          echo "DEPLOYMENT=$id" >> "$GITHUB_ENV"
         env:
           COOLIFY_TOKEN: ${{ secrets.COOLIFY_PREVIEW_TOKEN }}
 
-      # Up to 10 minutes, as for production (ci.yml's smoke test): pulling
-      # and restarting on the Coolify host's HDD is slow, and a new preview
-      # host also waits for its certificate.
+      # About a minute for a code change and three when dependencies change.
+      # The rest of the 15 minutes is for builds queued behind others and a
+      # new host's certificate. Only a token with `read` can see that a build
+      # failed; without it, a failed build waits for the full time.
       - name: Wait for the new build
         run: |
-          for i in $(seq 1 120); do
-            deployed=$(curl -fsS --max-time 10 "$PREVIEW_URL/version" | jq -r .hash) || deployed=""
+          deployed=""
+          end=$(($(date +%s) + 900))
+          while [ "$(date +%s)" -lt "$end" ]; do
+            deployed=$(curl -fsS --max-time 10 "$PREVIEW_URL/version" 2>/dev/null | jq -r .hash) || deployed=""
             [ "$deployed" = "$SHA" ] && break
+            state=$(curl -fsS --max-time 10 \
+              -H "Authorization: Bearer $COOLIFY_TOKEN" -H "Accept: application/json" \
+              "$COOLIFY_URL/api/v1/deployments/$DEPLOYMENT" 2>/dev/null | jq -r .status) || state=""
+            case "$state" in
+              failed | cancelled*)
+                echo "::error::The build $state. Its log is in Coolify, deployment $DEPLOYMENT."
+                exit 1
+                ;;
+            esac
             sleep 5
           done
-          [ "$deployed" = "$SHA" ] || { echo "::error::$PREVIEW_URL is on ${deployed:-nothing}, expected $SHA"; exit 1; }
+          if [ "$deployed" != "$SHA" ]; then
+            echo "::error::$PREVIEW_URL is on ${deployed:-nothing}, expected $SHA. See deployment $DEPLOYMENT in Coolify."
+            exit 1
+          fi
           echo "Deployed \`${SHA:0:7}\` to $PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_PREVIEW_TOKEN }}
+
+      # A build left running would load the host production runs on, and could
+      # bring back a preview that was just removed. One that already ended
+      # just gets a message saying so.
+      - name: Cancel an unfinished build
+        if: (cancelled() || failure()) && env.DEPLOYMENT != ''
+        run: |
+          curl -sS --max-time 20 -X POST \
+            -H "Authorization: Bearer $COOLIFY_TOKEN" -H "Accept: application/json" \
+            "$COOLIFY_URL/api/v1/deployments/$DEPLOYMENT/cancel" | jq -r .message
+        env:
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_PREVIEW_TOKEN }}
 
   remove:
     needs: resolve
@@ -175,7 +177,6 @@ jobs:
       cancel-in-progress: true
     permissions:
       contents: read
-      packages: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -185,10 +186,8 @@ jobs:
         with:
           pr: ${{ needs.resolve.outputs.pr }}
           coolify-app: ${{ fromJSON(needs.resolve.outputs.config)[matrix.app].coolifyApp }}
-          image: ${{ fromJSON(needs.resolve.outputs.config)[matrix.app].image }}
           coolify-url: ${{ vars.COOLIFY_API_URL }}
           coolify-token: ${{ secrets.COOLIFY_PREVIEW_TOKEN }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
 
   # A run replaced by a newer one leaves the comment to that run.
   report:

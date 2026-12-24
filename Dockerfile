@@ -53,7 +53,17 @@ ARG BUILD_SCRIPT=build
 ARG VITE_TEST_SUPABASE_URL
 ARG VITE_TEST_SUPABASE_PUBLISHABLE_DEFAULT_KEY
 
-RUN pnpm --filter "@shorpin/${APP}" run "$BUILD_SCRIPT"
+# Coolify passes these when it builds a PR preview from Git: the commit, and
+# pull/<n>/head. CI passes the VITE_* ones above instead. Keep them just
+# before the build: they change with every commit and PR, and a layer after an
+# ARG isn't reused once its value changes.
+ARG SOURCE_COMMIT
+ARG COOLIFY_BRANCH
+
+RUN export VITE_GIT_HASH="${VITE_GIT_HASH:-${SOURCE_COMMIT:-unknown}}" \
+  && pr="${COOLIFY_BRANCH#pull/}" \
+  && if [ "$pr" != "$COOLIFY_BRANCH" ]; then export VITE_PR_NUMBER="${VITE_PR_NUMBER:-${pr%/head}}"; fi \
+  && pnpm --filter "@shorpin/${APP}" run "$BUILD_SCRIPT"
 
 # The app's own folder, just what its package.json `files` lists. Preview
 # builds bundle msw into the server, so they need nothing more than the

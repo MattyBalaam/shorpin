@@ -558,9 +558,8 @@ report the branch's commit.
 
 Previews are opt-in. Every PR gets a comment from
 [preview.yml](.github/workflows/preview.yml) with a **Deploy a preview of this
-PR** checkbox. Ticking it builds the PR in GitHub Actions, pushes
-`ghcr.io/mattybalaam/shorpin-preview:pr-<n>`, and has Coolify deploy that image
-at `https://<pr>.shorpin.matthewbalaam.co.uk` (wildcard DNS
+PR** checkbox. Ticking it has Coolify build the PR from Git and deploy it at
+`https://<pr>.shorpin.matthewbalaam.co.uk` (wildcard DNS
 `*.shorpin.matthewbalaam.co.uk` → the Coolify host). The comment then shows the
 link. Later pushes rebuild it while the box stays ticked, unticking it removes
 the preview, and closing the PR removes it too. Previews default to the mock
@@ -568,10 +567,25 @@ backend, so they can't touch real data and need no per-PR database or Auth
 redirect setup. They can also offer the e2e **test** Supabase project, picked
 on the login page, with a one-click user per preview.
 
-- **Built in CI, like production.** Coolify used to build previews from Git on
-  its own host, a VM on a NAS with HDD storage, where the install and
-  `pnpm deploy` steps took up to an hour. Now the host only pulls and runs an
-  image.
+- **Built on the Coolify host, unlike production.** Its layer cache is on its
+  own disk, so a code change is live 45 to 75 seconds after the build starts,
+  even in a new PR, against about 155 when Actions built an image for the
+  host to pull. A dependency change still takes about 3 minutes. This relies
+  on the Dockerfile's cached dependencies stage and on the **Advanced**
+  settings below. Previews were built in CI for a while (#200) because the
+  host's old HDDs took up to an hour.
+- **Builds share the host with production.** That's one more reason for the
+  checkbox. Production answered normally during one build; several at once
+  haven't been tested, so keep the server's **Concurrent builds** low.
+- **Commit details.** Coolify passes the commit as `SOURCE_COMMIT` and the PR
+  as `COOLIFY_BRANCH` (`pull/<n>/head`), and the Dockerfile turns them into
+  `VITE_GIT_HASH` and `VITE_PR_NUMBER`. The workflow waits for `/version` to
+  show the commit, so a branch whose Dockerfile predates this fails with a
+  message to merge main. `/version` has no commit date or branch name in
+  previews.
+- **One build per commit.** Coolify reuses the image it already has for a
+  commit, so after changing a build variable or setting there, push a new
+  commit; ticking the box again isn't enough.
 - **Opt-in, from a checkbox.** Most PRs don't need a preview, so none are
   built until someone asks. A ticked box is an edit to the bot's comment
   (`issue_comment`), which runs main's copy of `preview.yml` with the repo's
@@ -586,35 +600,28 @@ on the login page, with a one-click user per preview.
 - **One build per preview at a time.** The deploy, remove and close jobs share
   the concurrency group `preview-<pr>-<app>`, so a newer push, an untick or
   the PR closing cancels a build still running, and a cancelled build can't
-  bring a removed preview back.
-- **Layer cache is best-effort.** Runs started by ticking the box
-  (`issue_comment`) get a cache token that can read but not write, so their
-  cache write is refused. `cache-to` sets `ignore-error=true` so that doesn't
-  fail a build whose image is already pushed; `pull_request` runs still write
-  the cache.
-- **Image clean-up.** The `shorpin-preview` package only holds previews, so
-  removing one also deletes the package's untagged versions, which each
-  rebuild of a tag leaves behind
-  ([remove-preview](.github/actions/remove-preview/action.yml)).
+  bring a removed preview back. A cancelled run cancels its Coolify build too.
 - **Per app.** An app gets previews when its entry in
   [deploy/apps.json](deploy/apps.json) has a `preview` object: the host
-  (`{pr}` stands for the PR number), the image and the UUID of its Coolify
-  previews app.
+  (`{pr}` stands for the PR number) and the UUID of its Coolify previews app.
 - **By hand.** Actions → "Preview" → Run workflow with a PR number deploys a
   preview without the comment.
 
 #### One-time setup
 
-1. **A previews app.** In Coolify, add an application with the **Docker
-   Image** build pack and the image `ghcr.io/mattybalaam/shorpin-preview`.
-   It has to be a new app: Coolify won't switch an app built from Git to
-   Docker Image. It exists only to hold the previews; don't deploy the app
-   itself. Put its
-   UUID in the app's `preview.coolifyApp` in `deploy/apps.json`. The server's
-   `docker login ghcr.io` (see [docs/coolify-setup.md](docs/coolify-setup.md))
-   covers this image too.
-2. **Enable previews.** In the application's **Advanced** settings, turn on
-   **Preview Deployments**.
+1. **A previews app.** In Coolify, add an application from the GitHub repo
+   (through Coolify's GitHub App) with the **Dockerfile** build pack. It exists
+   only to hold the previews; don't deploy the app itself. Put its UUID in the
+   app's `preview.coolifyApp` in `deploy/apps.json`.
+2. **Advanced settings.** Under **Advanced**:
+   - Turn on **Preview Deployments**.
+   - **Build cache:** "Use Docker build cache".
+   - **Build arguments:** "Managed manually in Dockerfile". Otherwise Coolify
+     puts each PR's URL and branch at the top of every stage, and a new PR
+     can't reuse another's layers.
+   - **Source commit availability:** "Available during build". Coolify warns
+     that this breaks the cache, but with the setting above only the app
+     build reads it, and that reruns for every commit anyway.
 3. **Domains.** Under **Preview Deployments**, set the URL template to
    `{{pr_id}}.shorpin.matthewbalaam.co.uk` rather than the default
    `{{pr_id}}.{{domain}}`, and keep it the same as the `host` in
@@ -636,27 +643,26 @@ on the login page, with a one-click user per preview.
    pointing at the same public IP as the production domain. Traefik requests a
    Let's Encrypt certificate per preview host over HTTP-01, so no wildcard
    certificate is needed.
-5. **Runtime variables only.** CI passes the build settings
-   (`BUILD_SCRIPT=build:preview`, `VITE_TEST_SUPABASE_*` from the
-   `E2E_SUPABASE_*` secrets). Under **Environment Variables → Preview
-   Deployments**, add only `TEST_SUPABASE_SERVICE_ROLE_KEY`, as a
-   **runtime-only** variable (never `VITE_`-prefixed): the test project's
-   service role key, for the one-click preview user. Don't add
-   `VITE_SUPABASE_*` or `VITE_SENTRY_DSN`: previews must never point at
-   production or report to its Sentry project. Coolify only runs the image
-   CI built, so build-time variables set there do nothing: the `VITE_*`
-   values are fixed into the bundle in Actions. The app's **Production**
-   variables are unused too, since the app itself is never deployed.
-   Coolify variables don't carry over to a new app, so check this value
-   against the test project when recreating it: a wrong key shows as
-   "Invalid API key" on the one-click sign-in.
+5. **Variables.** Under **Environment Variables → Preview Deployments**, add:
+   - Build time: `BUILD_SCRIPT=build:preview`, and the e2e test project's
+     `VITE_TEST_SUPABASE_URL` and `VITE_TEST_SUPABASE_PUBLISHABLE_DEFAULT_KEY`.
+     Another app's previews also need `APP`.
+   - **Runtime only**, never `VITE_`-prefixed: `TEST_SUPABASE_SERVICE_ROLE_KEY`,
+     the test project's service role key, for the one-click preview user. A
+     wrong key shows as "Invalid API key" on the one-click sign-in.
+
+   Don't add `VITE_SUPABASE_*` or `VITE_SENTRY_DSN`: previews must never point
+   at production or report to its Sentry project. The app's **Production**
+   variables are unused, since the app itself is never deployed.
+
 6. **Repo settings.** Add the `COOLIFY_API_URL` variable (the Coolify
    dashboard's URL) and the `COOLIFY_PREVIEW_TOKEN` secret: a Coolify API
-   token with **deploy** and **write**, which creating a preview or changing
-   its image tag needs. It's separate from production's deploy-only
-   `COOLIFY_TOKEN`.
-7. **No Coolify GitHub App.** Coolify must not build previews from Git as
-   well, so don't connect the repo to Coolify through its GitHub App.
+   token with **deploy** and **write**. Give it **read** too if you can:
+   without it the workflow can't see that a build failed, and waits its full
+   15 minutes. It's separate from production's deploy-only `COOLIFY_TOKEN`.
+7. **No automatic builds.** Only the workflow should start previews. If one
+   appears without its box ticked, Coolify's GitHub App is receiving pull
+   request events: turn those off in the App's settings on GitHub.
 
 #### Choosing the backend
 
@@ -724,8 +730,8 @@ quick-login users. Each preview gets its own pair, named after its host:
 - **Production dependencies only.** `build:preview` bundles `msw` into the
   server (`ssr.noExternal` in `vite.config.ts`), so the image installs
   `--prod` like production. A preview's `pnpm deploy` copies about 150
-  packages instead of about 780, so the image the Coolify host pulls and
-  unpacks on its slow disk stays small. msw's interceptors load `llhttp.wasm` from beside their own module, a
+  packages instead of about 780, which keeps the image small and
+  the build's slowest step short. msw's interceptors load `llhttp.wasm` from beside their own module, a
   path the bundler can't follow, so a small plugin in `vite.config.ts` emits
   it next to the chunk that ends up with that code. CI's `pnpm-deploy` job
   starts a preview build from a `--prod` install, so an msw upgrade that
@@ -739,7 +745,7 @@ quick-login users. Each preview gets its own pair, named after its host:
   or close stale PRs to free memory.
 - When a PR closes,
   [preview-cleanup.yml](.github/workflows/preview-cleanup.yml) removes its
-  preview and image, and deletes its preview users, `preview-<pr>@test.invalid` and
+  preview, and deletes its preview users, `preview-<pr>@test.invalid` and
   `preview-<pr>-collab@test.invalid`, from the e2e test project, if the
   preview created them. It uses the `E2E_SUPABASE_*` repo secrets, and
   deleting a user cascades to its profile, lists and memberships. It runs

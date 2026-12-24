@@ -1,8 +1,8 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
 name: Preview Cleanup
 
-# Once a PR closes: removes its preview from Coolify and its image from GHCR
-# (see preview.yml), and deletes its test-project users (owner and
+# Once a PR closes: removes its preview from Coolify (see preview.yml), and
+# deletes its test-project users (owner and
 # collaborator, see the preview user module). Deleting the users cascades to
 # their profiles, lists, items and memberships.
 # pull_request, not pull_request_target: GitHub blocks that on public repos
@@ -85,7 +85,6 @@ jobs:
       cancel-in-progress: true
     permissions:
       contents: read
-      packages: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -96,10 +95,8 @@ jobs:
         with:
           pr: ${{ github.event.pull_request.number || inputs.pr }}
           coolify-app: ${{ fromJSON(needs.apps.outputs.config)[matrix.app].coolifyApp }}
-          image: ${{ fromJSON(needs.apps.outputs.config)[matrix.app].image }}
           coolify-url: ${{ vars.COOLIFY_API_URL }}
           coolify-token: ${{ secrets.COOLIFY_PREVIEW_TOKEN }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
 
   untick:
     needs: remove-preview
