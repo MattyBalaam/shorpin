@@ -5,8 +5,8 @@
 # repo root, so the shared packages and the lockfile are in the context.
 ARG APP=react-router
 
-# ---- Build stage ----
-FROM node:24-alpine AS builder
+# ---- Dependencies, shared by the two stages below ----
+FROM node:24-alpine AS fetched
 
 RUN corepack enable
 
@@ -16,6 +16,18 @@ WORKDIR /repo
 # stays cached until the lockfile changes, whatever the source does.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 RUN pnpm fetch
+
+# ---- Production dependencies ----
+# Only manifests go in, so a source change reuses this layer. Copying the
+# packages is the slowest step on a host with slow disks.
+FROM fetched AS production
+
+COPY --parents apps/*/package.json packages/*/package.json ./
+ARG APP
+RUN pnpm --filter "@shorpin/${APP}" deploy --prod /app
+
+# ---- Build stage ----
+FROM fetched AS builder
 
 COPY . .
 
@@ -43,10 +55,11 @@ ARG VITE_TEST_SUPABASE_PUBLISHABLE_DEFAULT_KEY
 
 RUN pnpm --filter "@shorpin/${APP}" run "$BUILD_SCRIPT"
 
-# The app's own folder (its package.json `files`) with a flat node_modules of
-# just its production dependencies. Preview builds bundle msw into the
-# server, so they need nothing more (README "Preview behaviour").
-RUN pnpm --filter "@shorpin/${APP}" deploy --prod /app
+# The app's own folder, just what its package.json `files` lists. Preview
+# builds bundle msw into the server, so they need nothing more than the
+# production dependencies (README "Preview behaviour").
+RUN pnpm --filter "@shorpin/${APP}" exec pnpm pack --pack-destination /tmp/pack \
+  && mkdir /out && tar -xzf /tmp/pack/*.tgz -C /out --strip-components=1
 
 # ---- Runtime stage ----
 FROM node:24-alpine
@@ -55,7 +68,8 @@ RUN apk add --no-cache wget
 
 WORKDIR /app
 
-COPY --from=builder /app ./
+COPY --from=production /app ./
+COPY --from=builder /out ./
 
 EXPOSE 3000
 
