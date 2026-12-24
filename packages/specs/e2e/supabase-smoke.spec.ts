@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
+import { app } from "../apps/index.ts";
 import { CREDS_FILE } from "./supabase-setup.ts";
 
 const { email, password } = JSON.parse(readFileSync(CREDS_FILE, "utf-8")) as {
@@ -10,6 +11,16 @@ const { email, password } = JSON.parse(readFileSync(CREDS_FILE, "utf-8")) as {
 test("supabase smoke", async ({ page }) => {
   const listName = `smoke-${Date.now()}`;
   const listSlug = listName; // already lowercase and URL-safe
+
+  // Resolves once a save of the list has been answered. A change shows on
+  // the page before it's saved, so wait for this before a reload or closing
+  // the page, either of which aborts a save still in flight.
+  const listSaved = (on: Page) =>
+    on.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        app.requests.list(listSlug)(new URL(response.url())),
+    );
 
   await test.step("login", async () => {
     await page.goto("/login");
@@ -70,11 +81,15 @@ test("supabase smoke", async ({ page }) => {
     await page.getByRole("link", { name: listName }).click();
     await page.waitForURL(`/lists/${listSlug}`);
     await page.getByLabel("New item").fill("Unseen item");
+    const unseenSaved = listSaved(page);
     await page.getByRole("button", { name: "Add" }).click();
+    await unseenSaved;
     await expect(page.getByLabel("Edit Unseen item")).toBeVisible();
 
     await stalePage.getByLabel("New item").fill("Stale add");
+    const staleSaved = listSaved(stalePage);
     await stalePage.getByRole("button", { name: "Add" }).click();
+    await staleSaved;
     await expect(stalePage.getByLabel("Edit Stale add")).toBeVisible();
     await stalePage.close();
 
@@ -84,7 +99,9 @@ test("supabase smoke", async ({ page }) => {
   });
 
   await test.step("delete the item", async () => {
+    const deleted = listSaved(page);
     await page.getByRole("button", { name: "Delete Test item" }).click();
+    await deleted;
     await expect(page.getByLabel("Edit Test item")).not.toBeVisible();
 
     await page.reload();
