@@ -13,7 +13,7 @@ inputs:
     description: Coolify base URL
     required: true
   coolify-token:
-    description: Coolify API token with write access
+    description: Coolify API token with delete access
     required: true
 
 runs:

@@ -657,9 +657,10 @@ on the login page, with a one-click user per preview.
 
 6. **Repo settings.** Add the `COOLIFY_API_URL` variable (the Coolify
    dashboard's URL) and the `COOLIFY_PREVIEW_TOKEN` secret: a Coolify API
-   token with **deploy** and **write**. Give it **read** too if you can:
-   without it the workflow can't see that a build failed, and waits its full
-   15 minutes. It's separate from production's deploy-only `COOLIFY_TOKEN`.
+   token with **deploy** (start and cancel builds), **read** (see that a build
+   failed, instead of waiting the full 15 minutes) and **delete** (remove
+   previews). If you can, limit it to the previews app. It's separate from
+   production's deploy-only `COOLIFY_TOKEN`.
 7. **No automatic builds.** Only the workflow should start previews. If one
    appears without its box ticked, Coolify's GitHub App is receiving pull
    request events: turn those off in the App's settings on GitHub.
