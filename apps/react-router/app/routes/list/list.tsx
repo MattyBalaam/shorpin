@@ -109,6 +109,9 @@ export async function clientLoader({ params, serverLoader }: Route.ClientLoaderA
   }
 }
 
+// Runs on hydration too, to sync the IndexedDB snapshot and flag cached data
+// (`fromCache`). There's no HydrateFallback, so the server renders the list
+// itself, with its form: the page works before hydration, and without JS.
 clientLoader.hydrate = true as const;
 
 async function queueOfflineEdit(slug: string, request: Request) {
@@ -214,31 +217,12 @@ import { Button } from "~/components/button/button";
 import { SUBMIT_ACTION, useIsSubmitting } from "~/components/button/use-is-submitting";
 import { ErrorState } from "~/components/error-state/error-state";
 import * as errorStateStyles from "~/components/error-state/error-state.css";
-import * as itemsStyles from "~/components/items.css";
 import { useIsOnline } from "~/components/online-status/online-status";
 import { ScrollArea } from "~/components/scroll-area/scroll-area";
 import { TagCombobox } from "~/components/tag-combobox/tag-combobox";
 import { Theme } from "~/components/theme/theme";
 import { VisuallyHidden } from "~/components/visually-hidden/visually-hidden";
 import * as styles from "./list.css";
-
-export function HydrateFallback() {
-  return (
-    <ScrollArea>
-      <ul className={itemsStyles.items}>
-        {Array.from({ length: 6 }).map((_, i) => (
-          <li key={i} className={itemsStyles.skeletonItem}>
-            <div className={itemsStyles.skeletonContent}>
-              <div className={itemsStyles.skeletonBar} />
-              <div className={itemsStyles.skeletonBar} />
-              <div className={itemsStyles.skeletonBar} />
-            </div>
-          </li>
-        ))}
-      </ul>
-    </ScrollArea>
-  );
-}
 
 export const handle = {
   breadcrumb: breadcrumb<Route.ComponentProps["loaderData"]>({
