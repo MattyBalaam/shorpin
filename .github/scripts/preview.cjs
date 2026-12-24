@@ -6,7 +6,7 @@ const MARKER = "<!-- shorpin-preview -->";
 const BOX = /^- \[([ xX])\] Deploy a preview of this PR$/m;
 const BOT = "github-actions[bot]";
 const IDLE =
-  "Tick the box to build a preview in CI and deploy it. Untick it to remove the preview; closing the PR removes it too.";
+  "Tick the box to build and deploy a preview. Untick it to remove the preview; closing the PR removes it too.";
 
 /** Apps in deploy/apps.json with a `preview` entry, with the PR's URL. */
 function previewApps(pr) {
@@ -15,7 +15,6 @@ function previewApps(pr) {
     .filter(([, app]) => app.preview)
     .map(([name, app]) => ({
       name,
-      image: app.preview.image,
       coolifyApp: app.preview.coolifyApp,
       url: `https://${app.preview.host.replace("{pr}", String(pr))}`,
     }));
@@ -78,7 +77,7 @@ async function writeComment({ github, context }, pr, comment, ticked, status) {
 
 /**
  * Works out what a preview.yml run should do and sets its outputs:
- * `action` (none, deploy or remove), `pr`, `sha`, `branch`, `comment` and
+ * `action` (none, deploy or remove), `pr`, `sha`, `comment` and
  * `apps` (JSON for the matrix).
  */
 async function resolve({ github, context, core }) {
@@ -174,7 +173,6 @@ async function resolve({ github, context, core }) {
   core.setOutput("action", action);
   core.setOutput("pr", String(pr));
   core.setOutput("sha", sha);
-  core.setOutput("branch", pull.head.ref);
   core.setOutput("comment", String(comment.id));
   setAppOutputs(core, pr);
 }
