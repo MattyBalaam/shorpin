@@ -274,6 +274,35 @@ test("an item added as 'text [tag]' shows its tag, which the modal edits", async
   await expect(row.getByText("tag: dairy")).toHaveCount(0);
 });
 
+// The add box sits inside the list form, which every save submits whole. Its
+// text used to go along on an edit or delete, and the server added it: a
+// duplicate when an add was still clearing, or text the user never added.
+test("text left in the add box isn't added by an edit or a delete", async ({ page, ctx }) => {
+  await login(page, ctx.ownerEmail);
+  await openList(page, "shopping");
+
+  await page.getByLabel("New item").fill("Not added yet");
+
+  await page.getByRole("button", { name: "Edit Milk" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit item" });
+  await dialog.getByLabel("Item").fill("Semi-skimmed milk");
+  const edited = shoppingSaved(page);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await edited;
+
+  const deleted = shoppingSaved(page);
+  await page.getByRole("button", { name: "Delete Bread" }).click();
+  await deleted;
+
+  // Still there to add on purpose.
+  await expect(page.getByLabel("New item")).toHaveValue("Not added yet");
+
+  await openList(page, "shopping");
+  await expect(page.getByLabel("Edit Semi-skimmed milk")).toBeVisible();
+  await expect(page.getByLabel("Edit Bread")).toHaveCount(0);
+  await expect(page.getByLabel("Edit Not added yet")).toHaveCount(0);
+});
+
 // On iOS, tapping an option blurs the input before the click lands, which
 // used to close the list and let the click fall through to the dialog,
 // closing it without saving.

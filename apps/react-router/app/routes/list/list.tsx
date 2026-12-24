@@ -417,16 +417,18 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
     defaultValue,
     lastResult,
     shouldValidate: "onBlur",
-    // Give every add a client-generated id (see toIdempotentAdd in
-    // list.server.ts) so a retried or offline-queued add can't duplicate.
-    // Set here rather than as a hidden input, since reorder/delete submit
-    // the whole form and would carry a stale id along.
+    // The add box has no `name` (see its input below), so only this path
+    // puts its text in `new`. Give every add a client-generated id (see
+    // toIdempotentAdd in list.server.ts) so a retried or offline-queued add
+    // can't duplicate. Set here rather than as a hidden input, since
+    // reorder/delete submit the whole form and would carry a stale id along.
     onSubmit(event) {
       const { submitter } = event.nativeEvent as SubmitEvent;
       const addData = new FormData(event.currentTarget, submitter);
       if (addData.get(SUBMIT_ACTION) !== "add") return;
 
       event.preventDefault();
+      addData.set(fields.new.name, newInputRef.current?.value ?? "");
       addData.set(fields.newId.name, crypto.randomUUID());
       void submit(addData, { method: "POST" });
     },
@@ -700,6 +702,14 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
   // adding a run of items with one tag.
   const [newTag, setNewTag] = useState("");
 
+  // The add box isn't a Conform field, so Conform's reset after an add (the
+  // action's `reset`, online or queued offline) doesn't reach it: clear it
+  // here instead. Other saves leave it alone, so text typed but not yet added
+  // stays put.
+  useEffect(() => {
+    if (lastResult?.reset && newInputRef.current) newInputRef.current.value = "";
+  }, [lastResult]);
+
   // The tag combobox has no name of its own: before the form is read, its tag
   // is folded into the typed value as `[tag]` (see item-tag.ts), so every
   // add path (online, queued offline, replay) carries it unchanged.
@@ -832,9 +842,11 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
             <VisuallyHidden>
               <label htmlFor={fields.new.id}>New item</label>
             </VisuallyHidden>
+            {/* No `name`: this sits inside the list form, which every save
+                submits whole, and the server adds any non-empty `new`. Only
+                the add path (onSubmit above) copies the text into `new`. */}
             <input
               ref={newInputRef}
-              name={fields.new.name}
               id={fields.new.id}
               autoFocus
               autoComplete="off"
