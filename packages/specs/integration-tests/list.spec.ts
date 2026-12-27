@@ -173,6 +173,43 @@ test("swiping an item far enough deletes it and persists", async ({ page, ctx })
   await expect(page.getByLabel("Edit Eggs")).toBeVisible();
 });
 
+test("deleting items one after another offline removes just those, and keeps an offline add", async ({
+  page,
+  context,
+  ctx,
+}) => {
+  await login(page, ctx.ownerEmail);
+  await openList(page, "shopping");
+  await context.setOffline(true);
+  await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+
+  await page.getByLabel("New item").fill("Offline butter");
+  await page.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByLabel("Edit Offline butter")).toBeVisible();
+  for (const [index, item] of ["Milk", "Bread"].entries()) {
+    // The add scrolled the list to its end.
+    await page.getByLabel(`Reorder ${item}`).scrollIntoViewIfNeeded();
+    await swipeHandle(page, `Reorder ${item}`, {
+      distance: -200,
+      steps: 20,
+      holdBeforeRelease: 200,
+    });
+    await expect(page.getByLabel(`Edit ${item}`)).toHaveCount(0);
+    // Queued once the row has collapsed, after the add before it.
+    await expect.poll(() => queuedMutationCount(page)).toBe(index + 2);
+  }
+
+  const synced = shoppingSaved(page);
+  await context.setOffline(false);
+  await synced;
+
+  await openList(page, "shopping");
+  await expect(page.getByLabel("Edit Eggs")).toBeVisible();
+  await expect(page.getByLabel("Edit Offline butter")).toHaveCount(1);
+  await expect(page.getByLabel("Edit Milk")).toHaveCount(0);
+  await expect(page.getByLabel("Edit Bread")).toHaveCount(0);
+});
+
 test("a quick short fling deletes an item", async ({ page, ctx }) => {
   await login(page, ctx.ownerEmail);
   await openList(page, "shopping");

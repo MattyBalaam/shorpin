@@ -14,6 +14,22 @@ interface ReorderIntent {
 }
 
 /**
+ * The items the form holds right now. Not the same as the loader's while
+ * edits are queued (offline, or before the server has answered): those are on
+ * screen, but not in the loader's data yet.
+ */
+function readFormItems(formData: FormData, fieldName: string) {
+  const items: Array<{ id: string; value: string }> = [];
+  for (let i = 0; formData.has(`${fieldName}[${i}].id`); i += 1) {
+    items.push({
+      id: String(formData.get(`${fieldName}[${i}].id`)),
+      value: String(formData.get(`${fieldName}[${i}].value`) ?? ""),
+    });
+  }
+  return items;
+}
+
+/**
  * Persist via a Conform-managed form: update the items field live during the
  * drag, then submit the form once the gesture settles.
  */
@@ -32,7 +48,12 @@ export function reorderViaConform({
 }) {
   return {
     onReorder(orderedIds: string[]) {
-      const itemRecord = Object.fromEntries(items.map((item) => [item.id, item]));
+      const formItems = formRef.current
+        ? readFormItems(new FormData(formRef.current), fieldName)
+        : [];
+      const itemRecord = Object.fromEntries(
+        [...formItems, ...items].map((item) => [item.id, item]),
+      );
       intent.update({ name: fieldName, value: orderedIds.map((id) => itemRecord[id]) });
     },
     onComplete() {
@@ -58,7 +79,7 @@ interface RemoveIntent {
  * already removed it from the DOM.
  *
  * Every item's live value is snapshotted from the DOM *before* intent.remove()
- * runs — at that point every field name still matches `items` 1:1, since
+ * runs — at that point every field name still matches the rows 1:1, since
  * nothing has been renumbered yet. This preserves any unsaved edit on another
  * row (the whole array — not just the one being deleted — gets persisted by
  * this same submission; see integration-tests/list.spec.ts's "edited icon"
@@ -94,9 +115,11 @@ export function removeViaConform({
     }
 
     const formData = new FormData(formElement);
-    const liveValues = items.map(
-      (item, i) => String(formData.get(`${fieldName}[${i}].value`) ?? "") || item.value,
-    );
+    const savedValues = new Map(items.map(({ id, value }) => [id, value]));
+    const liveItems = readFormItems(formData, fieldName).map(({ id, value }) => ({
+      id,
+      value: value || (savedValues.get(id) ?? ""),
+    }));
 
     intent.remove({ name: fieldName, index });
 
@@ -107,13 +130,13 @@ export function removeViaConform({
       }
     }
     let position = 0;
-    items.forEach((item, i) => {
+    liveItems.forEach((item, i) => {
       if (i === index) return;
       formData.append(`${fieldName}[${position}].id`, item.id);
-      formData.append(`${fieldName}[${position}].value`, liveValues[i]);
+      formData.append(`${fieldName}[${position}].value`, item.value);
       position += 1;
     });
-    const removed = items[index];
+    const removed = liveItems[index];
     if (removed) formData.append(`${deletedIdsFieldName}[0]`, removed.id);
 
     submit(formData, { method: "POST" });
