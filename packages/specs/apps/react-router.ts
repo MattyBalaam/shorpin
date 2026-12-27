@@ -32,6 +32,7 @@ export const reactRouter: AppAdapter = {
     homeReplay: ({ pathname }) => pathname === "/",
     style: data("/style"),
     signUps: data("/sign-ups"),
+    listPreload: ({ pathname }) => pathname === "/preload-lists",
     navigationData: ({ pathname }) => pathname.endsWith(".data") || pathname === "/__manifest",
   },
 
@@ -42,6 +43,7 @@ export const reactRouter: AppAdapter = {
   }),
 
   offlineQueue: { database: "shorpin-offline", store: "mutation-queue" },
+  offlineLists: { database: "shorpin-offline", store: "list-snapshots" },
 
   parityGaps: [],
 };

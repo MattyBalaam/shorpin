@@ -1,5 +1,13 @@
 import { expect, test } from "./fixtures";
-import { app, expectPageSnapshot, isPost, login } from "./helpers";
+import {
+  app,
+  expectHomeLoaded,
+  expectPageSnapshot,
+  isGet,
+  isPost,
+  login,
+  waitForPreloadedLists,
+} from "./helpers";
 
 test("owner can create a new list", async ({ page, ctx }) => {
   await login(page, ctx.ownerEmail);
@@ -309,6 +317,23 @@ test("shows unread badge for lists not yet opened", async ({ page, ctx }) => {
   }).toPass();
 });
 
+test("preloading lists in the background leaves them unread", async ({ page, ctx }) => {
+  const preload = page.waitForResponse(isGet(app.requests.listPreload));
+  await login(page, ctx.ownerEmail);
+  expect((await preload).ok()).toBe(true);
+  await waitForPreloadedLists(page, 2);
+
+  await page.reload();
+  await expect(page.getByText("30 unread")).toBeVisible();
+
+  // Really opening it still marks what's new, then counts as the view.
+  await page.getByRole("link", { name: "Shopping" }).click();
+  await expect(page.locator('[data-new="true"]')).toHaveCount(30);
+  await page.getByRole("link", { name: "Back to index" }).click();
+  await expect(page.getByLabel("New list")).toBeVisible();
+  await expect(page.getByText(/unread/)).not.toBeVisible();
+});
+
 test("empty list shows no unread badge", async ({ page, ctx }) => {
   await login(page, ctx.ownerEmail);
 
@@ -443,5 +468,6 @@ test("installed app opens the starred list on launch even without start_url (iOS
 
 test("home page matches its snapshot", { tag: "@visual" }, async ({ page, ctx }) => {
   await login(page, ctx.ownerEmail);
+  await expectHomeLoaded(page);
   await expectPageSnapshot(page, "home");
 });

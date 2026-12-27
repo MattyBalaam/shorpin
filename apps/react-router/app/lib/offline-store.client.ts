@@ -26,6 +26,10 @@ export interface ListSnapshot<TLoaderData = unknown> {
 
 export type QueuedMutationKind = "list-mutate" | "create-list" | "reorder-lists";
 
+export function listRouteKey(slug: string) {
+  return `list:${slug}` as const;
+}
+
 export interface QueuedMutation {
   seq: number;
   route: string;
@@ -70,6 +74,51 @@ export async function putListSnapshot<TLoaderData>(
   await tx(STORES.listSnapshots, "readwrite", (transaction) => {
     transaction.objectStore(STORES.listSnapshots).put(snapshot);
   });
+}
+
+/**
+ * Saves snapshots downloaded in the background (see preload-lists.client.ts),
+ * giving way to anything that happened since the download began at `startedAt`:
+ *
+ * - a list with queued offline edits, whose baseline/desired must survive
+ *   until they sync, keeps its snapshot;
+ * - so does a list opened meanwhile, whose own load is newer;
+ * - nothing is written once `userId` has signed out (clearAllOfflineData
+ *   removes the home snapshot along with the rest).
+ *
+ * One transaction, so none of those can change between the check and the write.
+ */
+export async function putPreloadedListSnapshots(
+  userId: string,
+  startedAt: number,
+  snapshots: ListSnapshot[],
+): Promise<void> {
+  await tx(
+    [STORES.homeCache, STORES.listSnapshots, STORES.mutationQueue],
+    "readwrite",
+    async (transaction) => {
+      const home = await requestToPromise(
+        transaction.objectStore(STORES.homeCache).get("home") as IDBRequest<
+          HomeSnapshot | undefined
+        >,
+      );
+      if (home?.userId !== userId) return;
+
+      const store = transaction.objectStore(STORES.listSnapshots);
+      const queue = transaction.objectStore(STORES.mutationQueue).index("routeKey");
+
+      await Promise.all(
+        snapshots.map(async (snapshot) => {
+          const [queued, existing] = await Promise.all([
+            requestToPromise(queue.count(listRouteKey(snapshot.slug))),
+            requestToPromise(store.get(snapshot.slug) as IDBRequest<ListSnapshot | undefined>),
+          ]);
+          if (queued > 0 || (existing && existing.cachedAt >= startedAt)) return;
+          store.put(snapshot);
+        }),
+      );
+    },
+  );
 }
 
 export async function updateListDesired(slug: string, desired: ListItemRef[]): Promise<void> {

@@ -89,6 +89,21 @@ export const handlers = [
       return HttpResponse.json(allLists);
     }
 
+    // The background preload: every list as the list page selects it.
+    if (selectParam.includes("list_views")) {
+      return HttpResponse.json(
+        allLists.map((l) => ({
+          ...l,
+          list_items: listItems
+            .findMany((q) => q.where({ list_id: l.id, state: "active" }))
+            .sort((a, b) => a.sort_order - b.sort_order),
+          list_views: listViews
+            .findMany((q) => q.where({ list_id: l.id, user_id: user.id }))
+            .map((v) => ({ viewed_at: v.viewed_at })),
+        })),
+      );
+    }
+
     return HttpResponse.json(
       allLists.map((l) => ({
         ...l,

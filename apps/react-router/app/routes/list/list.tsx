@@ -29,12 +29,13 @@ import { removeViaConform, reorderViaConform } from "~/components/reorderable/re
 import { formDataToPairs } from "~/lib/form-data-codec";
 import { groupByTag, listTags, withPickedTag } from "~/lib/item-tag";
 import { isNetworkOrServerError } from "~/lib/network-error";
-import { rebaseListItems, type ListItemRef } from "~/lib/offline-merge";
+import { rebaseListItems, toItemRefs } from "~/lib/offline-merge";
 import {
   dequeueMutations,
   enqueueMutation,
   getListSnapshot,
   listQueuedMutations,
+  listRouteKey,
   putListSnapshot,
   updateListDesired,
 } from "~/lib/offline-store.client";
@@ -42,20 +43,11 @@ import { withStaleVersionRetry } from "~/lib/version-guard.client";
 import type { Route } from "./+types/list";
 import type { BinOutletContext } from "./bin";
 import { zList } from "./data";
+import type { ListLoaderData } from "./list.server";
 
 export { action, loader } from "./list.server";
 
 import { toast } from "~/lib/toast";
-
-type ListLoaderData = Awaited<ReturnType<typeof import("./list.server").loader>>;
-
-function toItemRefs(items: ReadonlyArray<{ id: string; value: string }>): ListItemRef[] {
-  return items.map(({ id, value }) => ({ id, value }));
-}
-
-function listRouteKey(slug: string): `list:${string}` {
-  return `list:${slug}`;
-}
 
 /**
  * Keeps the IndexedDB snapshot for this list in sync with a freshly-loaded
