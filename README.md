@@ -34,7 +34,7 @@ deploy/apps.json       each app's subdomain, image, Coolify webhook and preview 
 - **One database.** Every app reads and writes the same Supabase project, so `supabase/migrations` must stay compatible with all of them. The mock is shared for the same reason.
 - **Shared versions.** Dependencies used by more than one package are pinned once in the `catalog:` of [pnpm-workspace.yaml](pnpm-workspace.yaml).
 - **One Dockerfile.** The root [Dockerfile](Dockerfile) builds the app named by the `APP` build argument and copies just that package and its dependencies into the image with `pnpm deploy`. The production dependencies come from their own stage, which sees only the lockfile and the `package.json` files, so a source change reuses that layer: copying the packages is the slowest step on the Coolify host's disks. The built app is added on top with `pnpm pack`. The stage has no source, so an app that needs a workspace package at runtime must bundle it or have that package copied in there.
-- **Pinned rollup plugins.** `pnpm deploy` resolves dependencies again rather than reading the lockfile, and fails on any package whose published `package.json` names a catalog it doesn't define. `@rollup/pluginutils` 5.6.0, `@rollup/plugin-terser` 1.1.0, `@rollup/plugin-node-resolve` 16.1.0 and `@rollup/plugin-replace` 6.1.0 were published with `"rollup": "catalog:rollup-next"` in their devDependencies, so `pnpm.overrides` in the root [package.json](package.json) holds them at 5.5.1, 1.0.2, 16.0.3 and 6.0.3. They come in through `vite-plugin-pwa`, a dev dependency, but `pnpm deploy --prod` fails on them too. Remove the pins once newer releases publish a resolved version. CI's `pnpm-deploy` job runs the same `pnpm deploy --prod` for every app, so a package like this fails the PR instead of only the Coolify preview.
+- **Pinned rollup plugins.** `pnpm deploy` resolves dependencies again rather than reading the lockfile, and fails on any package whose published `package.json` names a catalog it doesn't define. `@rollup/pluginutils` 5.6.0 and 5.6.1, `@rollup/plugin-terser` 1.1.0, `@rollup/plugin-node-resolve` 16.1.0 and `@rollup/plugin-replace` 6.1.0 were published with `"rollup": "catalog:rollup-next"` in their devDependencies, so `pnpm.overrides` in the root [package.json](package.json) holds them at 5.5.1, 1.0.2, 16.0.3 and 6.0.3. They come in through `vite-plugin-pwa`, a dev dependency, but `pnpm deploy --prod` fails on them too. Remove the pins once newer releases publish a resolved version. CI's `pnpm-deploy` job runs the same `pnpm deploy --prod` for every app, so a package like this fails the PR instead of only the Coolify preview.
 - **Subdomains.** React Router stays on `shorpin.matthewbalaam.co.uk`. Other apps get a subdomain under it, for example `html.` and `solid.`, listed in [deploy/apps.json](deploy/apps.json). CI's integration and e2e jobs run once per app there, and `deploy` ships every app marked `deploy: true` (see [Deployment](#deployment)). Branch protection requires `integration` and `e2e-supabase`; those are gate jobs that pass only when every app's run passed, so adding an app needs no settings change.
 
 Root scripts (`pnpm dev`, `pnpm build`, `pnpm test:integration`) default to React Router. For other apps, use `pnpm --filter @shorpin/<app> <script>`, or set `APP=<app>` for the specs.
@@ -401,6 +401,12 @@ on every Dependabot Playwright bump), a `playwright-version` job reads
 `@playwright/test` from the catalog in `pnpm-workspace.yaml` and both jobs consume its output as
 `needs.playwright-version.outputs.image` — the container tag always tracks
 whatever version is actually installed.
+
+Don't pin `playwright-core` in `pnpm.overrides`. Dependabot doesn't move the
+pin when it bumps the catalog, so `playwright-core` stays behind and asks for a
+browser build the new image doesn't have. Without a pin,
+`@axe-core/playwright`'s loose `playwright-core` peer resolves to the copy
+`@playwright/test` uses.
 
 ### CI secrets on Dependabot PRs
 
