@@ -42,6 +42,18 @@ function mswLlhttpWasm(): Plugin {
   };
 }
 
+function chunkName(id: string): string | null {
+  if (id.includes("@supabase/")) return "vendor-supabase";
+  // React and React Router in one chunk of their own. Its hash only changes
+  // when they're upgraded, so an app-only deploy leaves it cached (HTTP and
+  // the service worker's precache) and returning users re-download just the
+  // app's chunks.
+  if (/[\\/]node_modules[\\/](?:react|react-dom|react-router|scheduler)[\\/]/.test(id)) {
+    return "framework";
+  }
+  return null;
+}
+
 const sentryConfig: SentryReactRouterBuildOptions = {
   org: process.env.SENTRY_ORG,
   project: "shorpin",
@@ -74,17 +86,24 @@ export default defineConfig((config) => {
       // versions support light-dark() (Chrome 123, Safari 17.5) and @scope
       // (Firefox 146), so both pass through untouched.
       cssTarget: ["chrome123", "edge123", "firefox146", "safari17.5", "ios17.5"],
-      rollupOptions: {
-        output: {
-          manualChunks(id) {
-            if (id.includes("@supabase/")) return "vendor-supabase";
-            // React and React Router in one chunk of their own. Its hash
-            // only changes when they're upgraded, so an app-only deploy
-            // leaves it cached (HTTP and the service worker's precache) and
-            // returning users re-download just the app's chunks.
-            if (/[\\/]node_modules[\\/](?:react|react-dom|react-router|scheduler)[\\/]/.test(id)) {
-              return "framework";
-            }
+    },
+    environments: {
+      client: {
+        build: {
+          rolldownOptions: {
+            output: {
+              // Rolldown ignores manualChunks once codeSplitting is set, so
+              // the same function is a group here.
+              codeSplitting: {
+                groups: [{ name: chunkName }],
+                // Copy shared chunks under 4 KiB (pre-minification) into the
+                // chunks that use them: a page loads about half as many JS
+                // files (38 → 21 on home) for ~5 KiB more gzip, most of it
+                // from the output.strictExecutionOrder this turns on. Larger
+                // sizes removed few more files and duplicated much more code.
+                inlineChunks: { maxSize: 4 * 1024 },
+              },
+            },
           },
         },
       },
