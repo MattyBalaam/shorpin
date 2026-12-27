@@ -1,11 +1,11 @@
 import { HttpResponse, http } from "msw/http";
-import { delay } from "msw/utils/delay";
 import { listViews, users } from "../../../db.ts";
 import { emailFromRequest } from "../../auth-token.ts";
+import { mockDelay } from "../../../delay.ts";
 
 export const handlers = [
   http.head("*/rest/v1/list_views", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const email = emailFromRequest(request);
     const user = email ? users.findFirst((q) => q.where({ email })) : null;
     if (!user) return new HttpResponse(null, { status: 401 });
@@ -17,7 +17,7 @@ export const handlers = [
   }),
 
   http.get("*/rest/v1/list_views", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const email = emailFromRequest(request);
     const user = email ? users.findFirst((q) => q.where({ email })) : null;
     if (!user) return HttpResponse.json([], { status: 401 });
@@ -26,7 +26,7 @@ export const handlers = [
   }),
 
   http.patch("*/rest/v1/list_views", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const email = emailFromRequest(request);
     const user = email ? users.findFirst((q) => q.where({ email })) : null;
     if (!user) return HttpResponse.json([], { status: 401 });
@@ -55,7 +55,7 @@ export const handlers = [
   }),
 
   http.post("*/rest/v1/list_views", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const email = emailFromRequest(request);
     const user = email ? users.findFirst((q) => q.where({ email })) : null;
     if (!user) return HttpResponse.json([], { status: 401 });

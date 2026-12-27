@@ -1,7 +1,7 @@
 import { HttpResponse, http } from "msw/http";
-import { delay } from "msw/utils/delay";
 import { lists, listItems, listMembers, listViews, users } from "../../../db.ts";
 import { emailFromRequest } from "../../auth-token.ts";
+import { mockDelay } from "../../../delay.ts";
 
 function hasListAccess(userId: string, listId: string) {
   const owned = lists.findFirst((q) => q.where({ id: listId, user_id: userId }));
@@ -12,7 +12,7 @@ function hasListAccess(userId: string, listId: string) {
 
 export const handlers = [
   http.get("*/rest/v1/list_items", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const url = new URL(request.url);
     const listId = url.searchParams.get("list_id")?.replace("eq.", "");
     const state = url.searchParams.get("state")?.replace("eq.", "") as
@@ -39,7 +39,7 @@ export const handlers = [
   }),
 
   http.post("*/rest/v1/rpc/mutate_list", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const email = emailFromRequest(request);
     const user = email ? users.findFirst((q) => q.where({ email })) : null;
     if (!user) return HttpResponse.json([], { status: 401 });
@@ -247,7 +247,7 @@ export const handlers = [
   }),
 
   http.post("*/rest/v1/list_items", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const isUpsert = (request.headers.get("Prefer") ?? "").includes("resolution=merge-duplicates");
     const rawBody = await request.json();
 
@@ -315,7 +315,7 @@ export const handlers = [
   }),
 
   http.patch("*/rest/v1/list_items", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const url = new URL(request.url);
     const body = (await request.json()) as {
       value?: string;
@@ -347,7 +347,7 @@ export const handlers = [
   }),
 
   http.delete("*/rest/v1/list_items", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const url = new URL(request.url);
     const idsParam = url.searchParams.get("id") ?? "";
     const inMatch = idsParam.match(/^in\.\((.+)\)$/);

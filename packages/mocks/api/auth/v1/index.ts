@@ -1,7 +1,7 @@
 import { HttpResponse, http } from "msw/http";
-import { delay } from "msw/utils/delay";
 import { users } from "../../../db.ts";
 import { emailFromRequest, makeAccessToken } from "../../auth-token.ts";
+import { mockDelay } from "../../../delay.ts";
 
 function makeSession(user: { id: string; email: string }) {
   const expiresAt = Math.floor(Date.now() / 1000) + 3600;
@@ -22,7 +22,7 @@ function makeSession(user: { id: string; email: string }) {
 
 export const authHandlers = [
   http.post("*/auth/v1/token", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const url = new URL(request.url);
     const grantType = url.searchParams.get("grant_type");
 
@@ -43,7 +43,7 @@ export const authHandlers = [
   }),
 
   http.get("*/auth/v1/user", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const email = emailFromRequest(request);
     if (!email) return HttpResponse.json({ message: "JWT expired" }, { status: 401 });
     const user = users.findFirst((q) => q.where({ email }));
@@ -56,8 +56,8 @@ export const authHandlers = [
     });
   }),
 
-  http.post("*/auth/v1/logout", async () => {
-    await delay();
+  http.post("*/auth/v1/logout", async ({ request }) => {
+    await mockDelay(request);
     return new HttpResponse(null, { status: 204 });
   }),
 ];

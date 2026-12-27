@@ -6,7 +6,17 @@
 // the server client (supabase.server.ts) and the realtime client
 // (supabase.client.ts) both read. Other builds drop the test branch.
 
+import {
+  DEFAULT_MOCK_SPEED,
+  type MockSpeed,
+  mockSpeeds,
+  parseMockSpeed,
+} from "@shorpin/mocks/speed";
+
 export const BACKEND_COOKIE = "shorpin-backend";
+
+/** How slowly the mock answers this browser. See readMockSpeed. */
+const MOCK_SPEED_COOKIE = "shorpin-mock-speed";
 
 export type Backend = "mock" | "test";
 
@@ -39,19 +49,41 @@ export function parseBackend(value: string | undefined): Backend {
   return canChooseBackend && value === "test" ? "test" : "mock";
 }
 
-/**
- * True when a preview build is answering from the in-process mock rather than
- * the test project, so the page can say so (the "Mocks enabled" banner).
- * Other builds never show it: production and staging use a real project, and
- * local mock builds (`pnpm dev`, the integration tests) don't need telling.
- */
-export function mocksEnabled(cookieHeader: string | null): boolean {
-  if (import.meta.env.MODE !== "preview") return false;
-  const value = cookieHeader
+function readCookie(cookieHeader: string | null, name: string) {
+  return cookieHeader
     ?.split(/;\s*/)
-    .find((cookie) => cookie.startsWith(`${BACKEND_COOKIE}=`))
-    ?.slice(BACKEND_COOKIE.length + 1);
-  return parseBackend(value) === "mock";
+    .find((cookie) => cookie.startsWith(`${name}=`))
+    ?.slice(name.length + 1);
+}
+
+/**
+ * The speed picked on the dev login page (login.dev.tsx), from a `Cookie`
+ * header or `document.cookie`. Always the default in builds with no mock.
+ */
+export function readMockSpeed(cookieHeader: string | null): MockSpeed {
+  return import.meta.env.MODE === "mock" || import.meta.env.MODE === "preview"
+    ? parseMockSpeed(readCookie(cookieHeader, MOCK_SPEED_COOKIE))
+    : DEFAULT_MOCK_SPEED;
+}
+
+/** A `document.cookie` value. Lasts for the browser session. */
+export function serializeMockSpeedCookie(speed: MockSpeed) {
+  return `${MOCK_SPEED_COOKIE}=${speed}; Path=/; SameSite=Lax`;
+}
+
+/**
+ * What the banner says when the page's data isn't what it would be for real,
+ * or null for no banner. Preview builds always say when the in-process mock
+ * is answering rather than the test project. Local mock builds (`pnpm dev`,
+ * the integration tests) only mention a slowed-down mock, so it isn't
+ * mistaken for a real problem. Production and staging never show it.
+ */
+export function mocksBanner(cookieHeader: string | null): string | null {
+  const speed = readMockSpeed(cookieHeader);
+  const slow = speed === DEFAULT_MOCK_SPEED ? null : `${mockSpeeds[speed].label} backend`;
+  if (import.meta.env.MODE !== "preview") return slow;
+  if (parseBackend(readCookie(cookieHeader, BACKEND_COOKIE)) !== "mock") return null;
+  return slow ? `Mocks enabled · ${slow}` : "Mocks enabled";
 }
 
 /** URL and publishable key for the backend a BACKEND_COOKIE value names. */
