@@ -1,23 +1,26 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
-import { app, login, waitForPreloadedLists } from "./helpers";
+import { app, isGet, login, type RequestMatcher, waitForPreloadedLists } from "./helpers";
 
-// Opening a list shows its saved copy while the server's is on its way.
+// Opening a list, or going back home from one, shows its saved copy while the
+// server's is on its way.
 
 const baseURL = `http://localhost:${process.env.APP_SERVER_PORT ?? "5174"}`;
 const shoppingData = app.requests.list("shopping");
 
-/** Holds every load of the shopping list's data until `release()`. */
-async function holdList(page: Page) {
+/** Holds every GET that `match` names until `release()`. */
+async function holdRequests(page: Page, match: RequestMatcher) {
   let release!: () => void;
   const released = new Promise<void>((resolve) => (release = resolve));
-  await page.route(shoppingData, async (route, request) => {
+  await page.route(match, async (route, request) => {
     if (request.method() === "GET") await released;
     // The page may have moved on meanwhile.
     await route.continue().catch(() => {});
   });
   return release;
 }
+
+const holdList = (page: Page) => holdRequests(page, shoppingData);
 
 async function loginWithSavedLists(page: Page, email: string, count: number) {
   await login(page, email);
@@ -64,10 +67,49 @@ test("leaving a list before the server answers still counts as a view", async ({
   await page.getByRole("link", { name: "Shopping" }).click();
   await expect(page.getByLabel("Edit Milk")).toBeVisible();
   await page.getByRole("link", { name: "Back to index" }).click();
-  release();
-
   await expect(page.getByLabel("New list")).toBeVisible();
+  const refreshed = page.waitForResponse(isGet(app.requests.home));
+  release();
+  await (await refreshed).finished();
   await expect(page.getByText("30 unread")).not.toBeVisible();
+
+  // As the server has it, not just the saved copy.
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Shopping" })).toBeVisible();
+  await expect(page.getByText("30 unread")).not.toBeVisible();
+});
+
+test("home opens from its saved copy when going back, then refreshes", async ({ browser, ctx }) => {
+  const ownerContext = await browser.newContext({ baseURL });
+  const collabContext = await browser.newContext({ baseURL });
+  try {
+    const ownerPage = await ownerContext.newPage();
+    const collabPage = await collabContext.newPage();
+    await loginWithSavedLists(ownerPage, ctx.ownerEmail, 2);
+    await login(collabPage, ctx.collabEmail);
+    await expect(ownerPage.getByText("30 unread")).toBeVisible();
+
+    const opened = ownerPage.waitForResponse(isGet(shoppingData));
+    await ownerPage.getByRole("link", { name: "Shopping" }).click();
+    await expect(ownerPage.getByLabel("Edit Milk")).toBeVisible();
+    await (await opened).finished();
+
+    // Every request home makes, the root loader's included.
+    const release = await holdRequests(ownerPage, app.requests.home);
+    await ownerPage.getByRole("link", { name: "Back to index" }).click();
+    await expect(ownerPage.getByRole("link", { name: "Shopping" })).toBeVisible();
+    await expect(ownerPage.getByText(/unread/)).not.toBeVisible();
+
+    await collabPage.goto("/lists/shopping");
+    await addItem(collabPage, "Margarine");
+    await expect(collabPage.getByLabel("Edit Margarine")).toBeVisible();
+
+    release();
+    await expect(ownerPage.getByText("1 unread")).toBeVisible();
+  } finally {
+    await ownerContext.close();
+    await collabContext.close();
+  }
 });
 
 test("edits made before the server answers keep another member's changes", async ({

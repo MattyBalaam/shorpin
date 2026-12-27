@@ -53,11 +53,34 @@ async function loadAndSave(slug: string, serverLoader: () => Promise<ListLoaderD
   return data;
 }
 
+/**
+ * Lists opened since home last heard from the server, whose saved unread
+ * counts are out of date.
+ */
+const viewedSlugs = new Set<string>();
+
 export function markListShown(slug: string) {
   shownSlug = slug;
+  // Offline, the server doesn't know about the view.
+  if (navigator.onLine) viewedSlugs.add(slug);
   return () => {
     if (shownSlug === slug) shownSlug = null;
   };
+}
+
+/** True while a list is on screen, so also while navigating away from it. */
+export function isListShown() {
+  return shownSlug !== null;
+}
+
+/** The lists viewed so far, for home to pass to forgetViewed once it has reloaded. */
+export function viewedLists(): ReadonlySet<string> {
+  return new Set(viewedSlugs);
+}
+
+/** Home's counts from the server now include these views. */
+export function forgetViewed(slugs: ReadonlySet<string>) {
+  for (const slug of slugs) viewedSlugs.delete(slug);
 }
 
 /** True while `slug` shows its saved copy, so its edits can't be sent as they are. */
@@ -92,6 +115,7 @@ export function finishOpening(slug: string) {
 export function abandonOpening() {
   generation += 1;
   opening = null;
+  viewedSlugs.clear();
 }
 
 /**

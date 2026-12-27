@@ -73,7 +73,7 @@ function PreloadLists({
 }: {
   userId: string;
   updatedKeyPromise: Promise<number>;
-  revalidatePromise: Promise<"stale" | "up-to-date">;
+  revalidatePromise: Promise<unknown>;
 }) {
   const isOnline = useIsOnline();
   const updatedKey = use(updatedKeyPromise);

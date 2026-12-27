@@ -126,9 +126,10 @@ export async function clientLoader({ serverLoader }: Route.ClientLoaderArgs) {
 // the list route). Route-level shouldRevalidate guards only cover their own route;
 // the root loader revalidates after every action without this.
 //
-// Nor when following a link to a list: it opens at once from its saved copy
-// (see routes/list/opening.client.ts), which waiting for this would undo. The
-// list reloads as soon as it's open, this loader included.
+// Nor when following a link to a list, or back home from one: those open at
+// once from their saved copies (see routes/list/opening.client.ts and
+// routes/home/client-cache.ts), which waiting for this would undo. They
+// reload as soon as they're open, this loader included.
 export function shouldRevalidate({
   currentUrl,
   nextUrl,
@@ -141,7 +142,8 @@ export function shouldRevalidate({
   if (
     !formMethod &&
     currentUrl.pathname !== nextUrl.pathname &&
-    matchPath("/lists/:list", nextUrl.pathname)
+    (matchPath("/lists/:list", nextUrl.pathname) ||
+      (nextUrl.pathname === href("/") && matchPath("/lists/:list", currentUrl.pathname)))
   ) {
     return false;
   }

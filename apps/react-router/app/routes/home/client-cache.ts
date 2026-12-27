@@ -11,7 +11,7 @@ import {
   listQueuedMutations,
   putHomeSnapshot,
 } from "~/lib/offline-store.client";
-import { openingAnswered } from "../list/opening.client";
+import { forgetViewed, isListShown, openingAnswered, viewedLists } from "../list/opening.client";
 import type { Route } from "./+types/home";
 import { type ListItem } from "./home.schema";
 
@@ -36,6 +36,15 @@ async function snapshotToLoaderData(request: Request, snapshot: HomeSnapshot<Lis
   } as const;
 }
 
+// Whether home's data matches the server's: "stale" once newer data has been
+// saved, "saved" when the server hasn't been asked yet. Both load again.
+type Freshness = "up-to-date" | "stale" | "saved";
+
+/** The saved lists, without the unread counts of those opened since. */
+function withoutViewed(lists: ListItem[], viewed: ReadonlySet<string>) {
+  return lists.map((list) => (viewed.has(list.slug) ? { ...list, unreadCount: 0 } : list));
+}
+
 // clientLoader - returns cached instantly, fetches fresh in background
 export async function clientLoader({ request, serverLoader }: Route.ClientLoaderArgs) {
   // Installed-app launch that didn't arrive via start_url (iOS): hand over
@@ -57,14 +66,33 @@ export async function clientLoader({ request, serverLoader }: Route.ClientLoader
     return snapshotToLoaderData(request, cached);
   }
 
+  const viewed = viewedLists();
+
+  // Back from a list: the saved copy at once, then Revalidator loads the
+  // server's. Only from a list page, which can't have changed the lists
+  // themselves. Arriving from anywhere else can follow a change (deleting a
+  // list, signing in), so the saved copy may be wrong and home waits.
+  if (cached && isListShown() && !isLaunchUrl(url)) {
+    return {
+      ...(await snapshotToLoaderData(request, {
+        ...cached,
+        lists: withoutViewed(cached.lists, viewed),
+      })),
+      revalidatePromise: Promise.resolve<Freshness>("saved"),
+    };
+  }
+
   try {
     await openingAnswered();
     const serverData = await serverLoader();
 
     return {
       ...serverData,
-      lists: cached && cached.lists.length > 0 ? Promise.resolve(cached.lists) : serverData.lists,
-      revalidatePromise: (async () => {
+      lists:
+        cached && cached.lists.length > 0
+          ? Promise.resolve(withoutViewed(cached.lists, viewed))
+          : serverData.lists,
+      revalidatePromise: (async (): Promise<Freshness> => {
         const freshLists = await serverData.lists;
         const freshKey = await serverData.updatedKey;
         const freshWaitlistCount = await serverData.waitlistCount;
@@ -87,9 +115,11 @@ export async function clientLoader({ request, serverLoader }: Route.ClientLoader
             waitlistCount: freshWaitlistCount ?? 0,
             cachedAt: Date.now(),
           });
+          forgetViewed(viewed);
           return "stale" as const;
         }
 
+        forgetViewed(viewed);
         return "up-to-date" as const;
       })(),
     } as const;
@@ -105,7 +135,7 @@ export async function clientLoader({ request, serverLoader }: Route.ClientLoader
 
 clientLoader.hydrate = true;
 
-export const Revalidator = ({ data }: { data: Promise<"stale" | "up-to-date"> }) => {
+export const Revalidator = ({ data }: { data: Promise<Freshness> }) => {
   const revalidator = useRevalidator();
 
   const handleRevalidate = useEffectEvent(() => {
@@ -115,7 +145,7 @@ export const Revalidator = ({ data }: { data: Promise<"stale" | "up-to-date"> })
   const state = React.use(data);
 
   React.useEffect(() => {
-    if (state === "stale") {
+    if (state !== "up-to-date") {
       handleRevalidate();
     }
   }, [state]);

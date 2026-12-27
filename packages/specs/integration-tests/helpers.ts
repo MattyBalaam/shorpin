@@ -4,7 +4,7 @@ import type { Response, Route } from "@playwright/test";
 import { app, type RequestMatcher } from "../apps/index.ts";
 
 /** The app under test (`APP=<name>`); see apps/types.ts. */
-export { app };
+export { app, type RequestMatcher };
 
 /** True for the response to a POST to a request `match` names. */
 export const isPost = (match: RequestMatcher) => (response: Response) =>
