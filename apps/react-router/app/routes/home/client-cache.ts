@@ -11,6 +11,7 @@ import {
   listQueuedMutations,
   putHomeSnapshot,
 } from "~/lib/offline-store.client";
+import { openingAnswered } from "../list/opening.client";
 import type { Route } from "./+types/home";
 import { type ListItem } from "./home.schema";
 
@@ -57,6 +58,7 @@ export async function clientLoader({ request, serverLoader }: Route.ClientLoader
   }
 
   try {
+    await openingAnswered();
     const serverData = await serverLoader();
 
     return {

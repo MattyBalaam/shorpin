@@ -68,11 +68,38 @@ export async function getListSnapshot<TLoaderData>(
   );
 }
 
-export async function putListSnapshot<TLoaderData>(
-  snapshot: ListSnapshot<TLoaderData>,
+/**
+ * Saves a list the server just sent. With nothing queued, `baseline` and
+ * `desired` track it 1:1. With edits queued they're left alone: they only
+ * advance once those edits have reached the server. One transaction, so an
+ * edit can't be queued between the check and the write.
+ */
+export async function saveListSnapshot<TLoaderData>(
+  slug: string,
+  listId: string,
+  serverData: TLoaderData,
+  items: ListItemRef[],
 ): Promise<void> {
-  await tx(STORES.listSnapshots, "readwrite", (transaction) => {
-    transaction.objectStore(STORES.listSnapshots).put(snapshot);
+  await tx([STORES.listSnapshots, STORES.mutationQueue], "readwrite", async (transaction) => {
+    const store = transaction.objectStore(STORES.listSnapshots);
+    const [queued, existing] = await Promise.all([
+      requestToPromise(
+        transaction.objectStore(STORES.mutationQueue).index("routeKey").count(listRouteKey(slug)),
+      ),
+      requestToPromise(store.get(slug) as IDBRequest<ListSnapshot | undefined>),
+    ]);
+    const now = Date.now();
+    const pending = queued > 0 ? existing : undefined;
+
+    store.put({
+      slug,
+      listId,
+      serverData,
+      baseline: pending?.baseline ?? items,
+      baselineFetchedAt: pending?.baselineFetchedAt ?? now,
+      desired: pending?.desired ?? items,
+      cachedAt: now,
+    } satisfies ListSnapshot);
   });
 }
 
@@ -121,33 +148,6 @@ export async function putPreloadedListSnapshots(
   );
 }
 
-export async function updateListDesired(slug: string, desired: ListItemRef[]): Promise<void> {
-  await tx(STORES.listSnapshots, "readwrite", async (transaction) => {
-    const store = transaction.objectStore(STORES.listSnapshots);
-    const existing = await requestToPromise(
-      store.get(slug) as IDBRequest<ListSnapshot | undefined>,
-    );
-    if (!existing) return;
-    store.put({ ...existing, desired });
-  });
-}
-
-/**
- * Pins `baseline` for future reconnect rebases. No-op if no snapshot exists
- * yet for this slug — callers should have already run `putListSnapshot` at
- * least once (e.g. from a successful clientLoader fetch).
- */
-export async function freezeListBaseline(slug: string, baseline: ListItemRef[]): Promise<void> {
-  await tx(STORES.listSnapshots, "readwrite", async (transaction) => {
-    const store = transaction.objectStore(STORES.listSnapshots);
-    const existing = await requestToPromise(
-      store.get(slug) as IDBRequest<ListSnapshot | undefined>,
-    );
-    if (!existing) return;
-    store.put({ ...existing, baseline, baselineFetchedAt: Date.now() });
-  });
-}
-
 // The Background Sync API isn't part of TypeScript's built-in DOM lib.
 interface SyncManager {
   register(tag: string): Promise<void>;
@@ -165,6 +165,45 @@ export async function enqueueMutation(
     ),
   );
 
+  registerQueueDrain();
+
+  return seq;
+}
+
+/**
+ * Queues an edit to a list, with the items it should end up with. `baseline`
+ * is what the edit was made to, when that isn't the last list the server
+ * sent; it only counts for the first edit of a run. One transaction, so a
+ * load saving its result (saveListSnapshot) can't land in the middle.
+ */
+export async function enqueueListEdit(
+  slug: string,
+  entry: Omit<QueuedMutation, "seq" | "queuedAt" | "routeKey" | "kind">,
+  desired: ListItemRef[],
+  baseline?: ListItemRef[],
+): Promise<void> {
+  await tx([STORES.listSnapshots, STORES.mutationQueue], "readwrite", async (transaction) => {
+    const store = transaction.objectStore(STORES.listSnapshots);
+    const queue = transaction.objectStore(STORES.mutationQueue);
+    const routeKey = listRouteKey(slug);
+    const [queued, existing] = await Promise.all([
+      requestToPromise(queue.index("routeKey").count(routeKey)),
+      requestToPromise(store.get(slug) as IDBRequest<ListSnapshot | undefined>),
+    ]);
+    if (existing) {
+      store.put({
+        ...existing,
+        baseline: queued === 0 && baseline ? baseline : existing.baseline,
+        desired,
+      });
+    }
+    queue.add({ ...entry, routeKey, kind: "list-mutate", queuedAt: Date.now() });
+  });
+
+  registerQueueDrain();
+}
+
+function registerQueueDrain() {
   // Best-effort backstop so a queued mutation can still drain (for the
   // simple kinds app/sw.ts's `sync` listener handles) even if the tab
   // closes before reconnecting. No effect on Safari/iOS (no SyncManager
@@ -184,8 +223,6 @@ export async function enqueueMutation(
         // Best-effort only.
       });
   }
-
-  return seq;
 }
 
 export async function listQueuedMutations(routeKey?: string): Promise<QueuedMutation[]> {

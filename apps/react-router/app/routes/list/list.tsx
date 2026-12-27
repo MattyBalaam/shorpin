@@ -29,54 +29,36 @@ import { removeViaConform, reorderViaConform } from "~/components/reorderable/re
 import { formDataToPairs } from "~/lib/form-data-codec";
 import { groupByTag, listTags, withPickedTag } from "~/lib/item-tag";
 import { isNetworkOrServerError } from "~/lib/network-error";
-import { rebaseListItems, toItemRefs } from "~/lib/offline-merge";
+import { toItemRefs } from "~/lib/offline-merge";
 import {
   dequeueMutations,
-  enqueueMutation,
+  enqueueListEdit,
   getListSnapshot,
   listQueuedMutations,
   listRouteKey,
-  putListSnapshot,
-  updateListDesired,
 } from "~/lib/offline-store.client";
 import { withStaleVersionRetry } from "~/lib/version-guard.client";
 import type { Route } from "./+types/list";
 import type { BinOutletContext } from "./bin";
 import { zList } from "./data";
 import type { ListLoaderData } from "./list.server";
+import {
+  confirmOpening,
+  finishOpening,
+  isAwaitingServer,
+  isShowingSavedCopy,
+  loadList,
+  markListShown,
+  sendEditsToSavedCopy,
+  shownItems,
+} from "./opening.client";
+import { rebaseSubmission } from "./rebase-submission";
 
 export { action, loader } from "./list.server";
 
 import { toast } from "~/lib/toast";
 
-/**
- * Keeps the IndexedDB snapshot for this list in sync with a freshly-loaded
- * server payload. If nothing's queued, serverData/baseline/desired all track
- * fresh state 1:1. If an offline session is in flight (a queued mutation
- * exists), baseline/desired are left untouched — they only advance once that
- * session's rebased edit has actually been resubmitted (see the reconnect
- * sync effect in the component below).
- */
-async function reconcileListSnapshot(slug: string, freshData: ListLoaderData) {
-  const [queued, existing] = await Promise.all([
-    listQueuedMutations(listRouteKey(slug)),
-    getListSnapshot<ListLoaderData>(slug),
-  ]);
-  const freshItems = toItemRefs(freshData.defaultValue.items);
-  const hasPendingSession = queued.length > 0;
-
-  await putListSnapshot<ListLoaderData>({
-    slug,
-    listId: freshData.listId,
-    serverData: freshData,
-    baseline: hasPendingSession ? (existing?.baseline ?? freshItems) : freshItems,
-    baselineFetchedAt: hasPendingSession ? (existing?.baselineFetchedAt ?? Date.now()) : Date.now(),
-    desired: hasPendingSession ? (existing?.desired ?? freshItems) : freshItems,
-    cachedAt: Date.now(),
-  });
-}
-
-export async function clientLoader({ params, serverLoader }: Route.ClientLoaderArgs) {
+export async function clientLoader({ params, request, serverLoader }: Route.ClientLoaderArgs) {
   const slug = params.list;
 
   // Cached fallbacks are flagged so reconnect sync never mistakes them for
@@ -87,9 +69,7 @@ export async function clientLoader({ params, serverLoader }: Route.ClientLoaderA
   }
 
   try {
-    const data = await serverLoader();
-    await reconcileListSnapshot(slug, data);
-    return { ...data, fromCache: false };
+    return await loadList(slug, request.signal, serverLoader);
   } catch (error) {
     console.error("Error in clientLoader", error);
 
@@ -103,7 +83,12 @@ export async function clientLoader({ params, serverLoader }: Route.ClientLoaderA
 
 clientLoader.hydrate = true as const;
 
-async function queueOfflineEdit(slug: string, request: Request) {
+/**
+ * Queues an edit that can't go to the server as it is: there's no connection,
+ * or the list on screen is a saved copy the server hasn't confirmed yet
+ * (`savedCopy`), when it's sent as soon as it has.
+ */
+async function queueEdit(slug: string, request: Request, { savedCopy }: { savedCopy: boolean }) {
   const formData = await request.formData();
   const submission = parseSubmission(formData);
 
@@ -135,19 +120,25 @@ async function queueOfflineEdit(slug: string, request: Request) {
     });
   }
 
-  await updateListDesired(slug, currentItems);
-  await enqueueMutation({
-    route: request.url,
-    routeKey: listRouteKey(slug),
-    kind: "list-mutate",
-    fields: formDataToPairs(formData),
-    clientId: String(formData.get("clientId") ?? ""),
-  });
+  await enqueueListEdit(
+    slug,
+    {
+      route: request.url,
+      fields: formDataToPairs(formData),
+      clientId: String(formData.get("clientId") ?? ""),
+    },
+    currentItems,
+    shownItems(slug),
+  );
 
-  toast.info("You're offline - changes saved locally");
+  if (savedCopy) {
+    void sendEditsToSavedCopy(slug);
+  } else {
+    toast.info("You're offline - changes saved locally");
+  }
 
   return {
-    queuedOffline: true,
+    queued: savedCopy ? ("until-loaded" as const) : ("offline" as const),
     lastResult: report(submission, {
       reset: toAdd && Boolean(result.output.new),
       targetValue: {
@@ -162,7 +153,8 @@ async function queueOfflineEdit(slug: string, request: Request) {
 export async function clientAction({ params, request, serverAction }: Route.ClientActionArgs) {
   const slug = params.list;
 
-  if (!navigator.onLine) return queueOfflineEdit(slug, request);
+  if (!navigator.onLine) return queueEdit(slug, request, { savedCopy: false });
+  if (isShowingSavedCopy(slug)) return queueEdit(slug, request, { savedCopy: true });
 
   // navigator.onLine lags a dropped connection by seconds on mobile, so a
   // request can still fail with the browser reporting online. Fall back to
@@ -176,7 +168,7 @@ export async function clientAction({ params, request, serverAction }: Route.Clie
     return await withStaleVersionRetry(serverAction);
   } catch (error) {
     if (!isNetworkOrServerError(error)) throw error;
-    return queueOfflineEdit(slug, fallbackRequest);
+    return queueEdit(slug, fallbackRequest, { savedCopy: false });
   }
 }
 
@@ -324,13 +316,25 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
     // above.
   }, []);
 
+  const refreshOnceOpened = useRef(false);
+
+  // Fetches the list again, or if it's still being opened, once it has been:
+  // that request may predate whatever this refresh is for.
+  const refresh = useEffectEvent(() => {
+    if (isAwaitingServer(slug)) {
+      refreshOnceOpened.current = true;
+      return;
+    }
+    revalidate();
+  });
+
   // Event response, separated from the subscription so the channel's lifetime
   // depends only on listId — reacting to a message shouldn't be reactive to
   // clientId/revalidate identity.
   const onBroadcastChanged = useEffectEvent((payload: { clientId?: string | null }) => {
     if (payload.clientId !== clientId) {
       toast.info("List updated by another user");
-      revalidate();
+      refresh();
     }
   });
 
@@ -341,8 +345,33 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
   // would overwrite their edits and reorders. Refetch whenever we may have
   // missed something.
   const refreshFromServer = useEffectEvent(() => {
-    if (navigator.onLine) revalidate();
+    if (navigator.onLine) refresh();
   });
+
+  // Opened from its saved copy: load what the server is already sending.
+  const loadServerCopy = useEffectEvent(() => {
+    if (isShowingSavedCopy(slug)) revalidate();
+  });
+
+  useEffect(
+    function trackShownList() {
+      const markHidden = markListShown(slug);
+      loadServerCopy();
+      return markHidden;
+    },
+    [slug],
+  );
+
+  useEffect(
+    function endOpening() {
+      if (!loaderData.fromCache) finishOpening(slug);
+      if (refreshOnceOpened.current && !isAwaitingServer(slug)) {
+        refreshOnceOpened.current = false;
+        refresh();
+      }
+    },
+    [loaderData, slug],
+  );
 
   useEffect(function refreshOnResume() {
     const controller = new AbortController();
@@ -426,30 +455,12 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
 
   // Once the independent fresh-data fetch above resolves, rebase our queued
   // offline edits onto it and resubmit as a single, collapsed submission —
-  // see rebaseListItems for why we can't just replay the stale snapshot(s).
+  // see rebaseSubmission for how, and rebaseListItems for why we can't just
+  // replay the stale snapshot(s).
   // Resilient to flapping connectivity: if the fetch fails, clientLoader
   // falls back to cached data, which is never rebased onto (see below) — the
   // sync retries until it gets genuinely fresh data. If the resubmission
   // itself goes out offline, clientAction re-queues it for the next reconnect.
-  //
-  // Additions need special handling: mutate_list never creates a row from an
-  // items[] entry with an unrecognized id (an offline add's client-generated
-  // uuid) — an id it doesn't recognize is just a no-op there, not an insert.
-  // So we rebase items[] as usual (harmless to include our own fake-id
-  // addition rows — the RPC's delete pass runs *before* its insert passes,
-  // so an unmatched id can't cause a real row to be deleted), and separately
-  // carry every offline addition's value through the `newItems` array field
-  // (mutate_list migration 20260806000000), one real row minted per entry.
-  // Each addition's client-generated id goes along in the parallel
-  // `newItemIds` field and becomes the row's id (migration 20261011000000):
-  // the queue is only dropped once the response arrives, so a reload while
-  // the request is in flight replays additions the server already applied —
-  // the stable id makes that replay a no-op instead of a duplicate.
-  // `new` (the single-value field the live add-input and the bin's undelete
-  // use) is explicitly cleared here — offline additions are carried through
-  // `newItems` instead, and leaving `new` untouched would resubmit whatever
-  // happens to be sitting in the live add-input's DOM snapshot as a phantom
-  // extra add.
   //
   // Guarded against re-entrancy: React Router revalidates every active
   // fetcher (including syncFetcher) after any action submission, so our own
@@ -494,44 +505,17 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
         const desired = cached?.desired ?? baseline;
         const freshItems = toItemRefs(freshData.defaultValue.items);
 
-        const baselineIds = new Set(baseline.map((item) => item.id));
-        const additions = desired.filter((item) => !baselineIds.has(item.id));
-        const desiredIds = new Set(desired.map((item) => item.id));
-        const deletions = baseline.filter((item) => !desiredIds.has(item.id));
-        const rebased = rebaseListItems({ baseline, desired, fresh: freshItems });
-
-        // Update Conform's local state for immediate visual feedback, but
-        // don't rely on it having flushed to the DOM by the time we build the
-        // submission below — unlike reorderViaConform/removeViaConform (fired
-        // synchronously from a DOM event, reliably flushed within one
-        // requestAnimationFrame), this runs from an effect, and a single rAF
-        // isn't a reliable enough signal here (observed working in dev but not
-        // in a production build). Instead, build the submitted FormData
-        // directly from `rebased`, replacing just the items[] entries on a
-        // snapshot of the form's current fields — this can never race the
-        // render and stays correct regardless of when/whether React commits.
-        intent.update({ name: fields.items.name, value: rebased });
-
         if (!formRef.current) return;
 
+        // Built from the rebased items rather than read back from the form
+        // after updating it: this runs from an effect, where there's no
+        // reliable moment by which React has rendered the update.
         const syncData = new FormData(formRef.current);
-        for (const key of Array.from(syncData.keys())) {
-          if (/^items\[\d+\]\.(id|value)$|^deletedIds\[\d+\]$/.test(key)) {
-            syncData.delete(key);
-          }
-        }
-        rebased.forEach((item, index) => {
-          syncData.append(`items[${index}].id`, item.id);
-          syncData.append(`items[${index}].value`, item.value);
-        });
-        syncData.set(fields.new.name, "");
-        additions.forEach((item, index) => {
-          syncData.append(`newItems[${index}]`, item.value);
-          syncData.append(`newItemIds[${index}]`, item.id);
-        });
-        deletions.forEach((item, index) => {
-          syncData.append(`deletedIds[${index}]`, item.id);
-        });
+        const rebased = rebaseSubmission(syncData, { baseline, desired, fresh: freshItems });
+        intent.update({ name: fields.items.name, value: rebased });
+
+        // Based on fresh data, so clientAction can send it.
+        confirmOpening(slug);
 
         try {
           await submit(syncData, { method: "POST" });
@@ -614,9 +598,15 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
   // the server is reachable again.
   useEffect(
     function syncFallbackQueuedEdit() {
-      if (actionData && "queuedOffline" in actionData && navigator.onLine) {
+      if (!actionData || !("queued" in actionData) || !navigator.onLine) return;
+      if (actionData.queued === "offline") {
         void syncIfPending();
+        return;
       }
+      // Already being sent (see queueEdit); only needs help if that fails.
+      void sendEditsToSavedCopy(slug).then((sent) => {
+        if (!sent) void syncIfPending();
+      });
     },
     [actionData],
   );

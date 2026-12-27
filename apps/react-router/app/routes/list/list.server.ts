@@ -1,6 +1,6 @@
 import { parseSubmission, report } from "@conform-to/react/future";
 
-import { href } from "react-router";
+import { data as withStatus, href } from "react-router";
 import { dataWithError } from "remix-toast";
 import * as v from "valibot";
 import type { Tables } from "@shorpin/database";
@@ -182,6 +182,8 @@ export async function loader({ request, params: { list }, context }: Route.Loade
   return toListLoaderData(data);
 }
 
+// Failures carry an error status as well as the message: edits sent in the
+// background (opening.client.ts) only see the response, and must stay queued.
 export async function action({ request, params: { list }, context }: Route.ActionArgs) {
   const updatedAt = Date.now();
 
@@ -212,36 +214,45 @@ export async function action({ request, params: { list }, context }: Route.Actio
 
   if (rpcError) {
     console.error("Error mutating list:", rpcError);
-    return {
-      lastResult: report(submission, {
-        error: {
-          issues: [{ message: "Failed to update list. Please try again." }],
-        },
-      }),
-    };
+    return withStatus(
+      {
+        lastResult: report(submission, {
+          error: {
+            issues: [{ message: "Failed to update list. Please try again." }],
+          },
+        }),
+      },
+      { status: 500 },
+    );
   }
 
   const rpcResult = v.safeParse(zMutateListRpcResult, rpcData);
 
   if (!rpcResult.success) {
     console.error("Unexpected mutate_list payload:", rpcData);
-    return {
-      lastResult: report(submission, {
-        error: {
-          issues: [{ message: "Failed to update list. Please try again." }],
-        },
-      }),
-    };
+    return withStatus(
+      {
+        lastResult: report(submission, {
+          error: {
+            issues: [{ message: "Failed to update list. Please try again." }],
+          },
+        }),
+      },
+      { status: 500 },
+    );
   }
 
   if (!rpcResult.output.ok) {
-    return {
-      lastResult: report(submission, {
-        error: {
-          issues: [{ message: "List not found" }],
-        },
-      }),
-    };
+    return withStatus(
+      {
+        lastResult: report(submission, {
+          error: {
+            issues: [{ message: "List not found" }],
+          },
+        }),
+      },
+      { status: 404 },
+    );
   }
 
   const toAdd = Boolean(result.output.new);

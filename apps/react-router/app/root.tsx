@@ -4,6 +4,7 @@ import {
   href,
   isRouteErrorResponse,
   LayoutRouteProps,
+  matchPath,
   Links,
   Meta,
   Outlet,
@@ -124,8 +125,24 @@ export async function clientLoader({ serverLoader }: Route.ClientLoaderArgs) {
 // whole app into the error boundary (e.g. after an offline clientAction on
 // the list route). Route-level shouldRevalidate guards only cover their own route;
 // the root loader revalidates after every action without this.
-export function shouldRevalidate({ defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+//
+// Nor when following a link to a list: it opens at once from its saved copy
+// (see routes/list/opening.client.ts), which waiting for this would undo. The
+// list reloads as soon as it's open, this loader included.
+export function shouldRevalidate({
+  currentUrl,
+  nextUrl,
+  formMethod,
+  defaultShouldRevalidate,
+}: ShouldRevalidateFunctionArgs) {
   if (typeof navigator !== "undefined" && !navigator.onLine) {
+    return false;
+  }
+  if (
+    !formMethod &&
+    currentUrl.pathname !== nextUrl.pathname &&
+    matchPath("/lists/:list", nextUrl.pathname)
+  ) {
     return false;
   }
   return defaultShouldRevalidate;

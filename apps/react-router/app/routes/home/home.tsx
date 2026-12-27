@@ -77,16 +77,18 @@ function PreloadLists({
 }) {
   const isOnline = useIsOnline();
   const updatedKey = use(updatedKeyPromise);
-  const isSettled = use(revalidatePromise) === "up-to-date";
+  // Home's own snapshot is saved by the time this resolves, which saving the
+  // lists relies on. "stale" makes home load again, but with the same key.
+  use(revalidatePromise);
 
   useEffect(
     function preloadListsInBackground() {
-      if (!isOnline || !isSettled) return;
+      if (!isOnline) return;
       const controller = new AbortController();
       void preloadLists({ userId, updatedKey, signal: controller.signal });
       return () => controller.abort();
     },
-    [isOnline, isSettled, updatedKey, userId],
+    [isOnline, updatedKey, userId],
   );
 
   return null;
