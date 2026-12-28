@@ -60,7 +60,6 @@
     "concurrently": "10.1.0",
     "local-ssl-proxy": "^2.0.5",
     "msw": "catalog:",
-    "react-router-devtools": "6.2.3",
     "rollup-plugin-visualizer": "^7.3.0",
     "typescript": "catalog:",
     "vite": "8.4.4",
