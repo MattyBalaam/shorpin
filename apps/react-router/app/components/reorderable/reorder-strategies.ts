@@ -29,6 +29,19 @@ function readFormItems(formData: FormData, fieldName: string) {
   return items;
 }
 
+/** readFormItems, with the saved value for any that's blank. */
+function readLiveItems(
+  formData: FormData,
+  fieldName: string,
+  saved: Array<{ id: string; value: string }>,
+) {
+  const savedValues = new Map(saved.map(({ id, value }) => [id, value]));
+  return readFormItems(formData, fieldName).map(({ id, value }) => ({
+    id,
+    value: value || (savedValues.get(id) ?? ""),
+  }));
+}
+
 /**
  * Persist via a Conform-managed form: update the items field live during the
  * drag, then submit the form once the gesture settles.
@@ -48,11 +61,13 @@ export function reorderViaConform({
 }) {
   return {
     onReorder(orderedIds: string[]) {
-      const formItems = formRef.current
-        ? readFormItems(new FormData(formRef.current), fieldName)
+      const liveItems = formRef.current
+        ? readLiveItems(new FormData(formRef.current), fieldName, items)
         : [];
+      // Live items last, so an edit that isn't saved yet is kept. The loader's
+      // cover any row the form is briefly missing while another unmounts.
       const itemRecord = Object.fromEntries(
-        [...formItems, ...items].map((item) => [item.id, item]),
+        [...items, ...liveItems].map((item) => [item.id, item]),
       );
       intent.update({ name: fieldName, value: orderedIds.map((id) => itemRecord[id]) });
     },
@@ -115,11 +130,7 @@ export function removeViaConform({
     }
 
     const formData = new FormData(formElement);
-    const savedValues = new Map(items.map(({ id, value }) => [id, value]));
-    const liveItems = readFormItems(formData, fieldName).map(({ id, value }) => ({
-      id,
-      value: value || (savedValues.get(id) ?? ""),
-    }));
+    const liveItems = readLiveItems(formData, fieldName, items);
 
     intent.remove({ name: fieldName, index });
 

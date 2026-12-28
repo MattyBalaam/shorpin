@@ -1343,6 +1343,41 @@ test("collab sees real-time update when owner adds an item", async ({ browser, c
   }
 });
 
+test("dragging an item keeps an edit to another that's still being saved", async ({
+  page,
+  ctx,
+}) => {
+  await login(page, ctx.ownerEmail);
+  await openList(page, "shopping");
+
+  // The edit's save is never answered, so only the form has the new value.
+  const saves: string[] = [];
+  await page.route(shoppingData, async (route, request) => {
+    if (request.method() !== "POST") return route.continue();
+    saves.push(request.postData() ?? "");
+    if (saves.length > 1) await route.continue();
+  });
+  await page.getByLabel("Edit Bread").click();
+  await page.getByRole("dialog").getByLabel("Item").fill("Rye bread");
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => saves.length).toBe(1);
+
+  // Past the edited item, so that it moves too.
+  const from = await page.getByLabel("Reorder Eggs").boundingBox();
+  const to = await page
+    .getByLabel("Reorder Rye bread")
+    .or(page.getByLabel("Reorder Bread"))
+    .boundingBox();
+  if (!from || !to) throw new Error("Unable to determine drag handle positions");
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2 - 20, { steps: 25 });
+  await page.mouse.up();
+
+  await expect.poll(() => saves.length).toBe(2);
+  expect(saves[1]).toMatch(/Rye(\+|%20| )bread/);
+});
+
 test("reordering items does not create unread or new markers for self", async ({ page, ctx }) => {
   await login(page, ctx.ownerEmail);
 
