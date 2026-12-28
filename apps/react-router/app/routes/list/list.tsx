@@ -150,6 +150,10 @@ async function queueEdit(slug: string, request: Request, { savedCopy }: { savedC
   };
 }
 
+// Names the queued edits a submission carries (see performRebaseSync). The
+// server ignores it.
+const SYNCED_SEQ = "syncedSeq";
+
 export async function clientAction({ params, request, serverAction }: Route.ClientActionArgs) {
   const slug = params.list;
 
@@ -164,8 +168,16 @@ export async function clientAction({ params, request, serverAction }: Route.Clie
   // rebases rather than replays, and adds carry a stable id.
   const fallbackRequest = request.clone();
 
+  const syncedSeqs = (await request.clone().formData()).getAll(SYNCED_SEQ).map(Number);
+
   try {
-    return await withStaleVersionRetry(serverAction);
+    const result = await withStaleVersionRetry(serverAction);
+    // Only here is it certain that the server has the edits: a redirect (a
+    // stale session's, to /login) or an aborted request throws instead. The
+    // component can't tell: submit() resolves for both, and early if another
+    // navigation or refresh interrupts it.
+    if (syncedSeqs.length > 0) await dequeueMutations(syncedSeqs);
+    return result;
   } catch (error) {
     if (!isNetworkOrServerError(error)) throw error;
     return queueEdit(slug, fallbackRequest, { savedCopy: false });
@@ -517,24 +529,11 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
         // Based on fresh data, so clientAction can send it.
         confirmOpening(slug);
 
+        // clientAction drops these from the queue once the server has them.
+        for (const { seq } of queued) syncData.append(SYNCED_SEQ, String(seq));
+
         try {
           await submit(syncData, { method: "POST" });
-
-          // submit() doesn't throw on a redirected response — React Router's
-          // data router just follows it as a normal completed navigation
-          // (e.g. a stale session bouncing this POST to /login). Checking we
-          // actually stayed on this list is what tells a genuine delivery
-          // apart from a redirect masquerading as one; see
-          // app/lib/mutation-replay.ts for the equivalent check on the raw
-          // fetch()-based replay paths (home.tsx, app/sw.ts).
-          if (window.location.pathname !== href("/lists/:list", { list: slug })) {
-            return;
-          }
-
-          // Only drop the queue once the resubmission has actually completed —
-          // if we're still offline (or go offline again mid-request), leave it
-          // intact so the next reconnect retries automatically.
-          await dequeueMutations(queued.map((entry) => entry.seq));
         } catch (error) {
           console.error("Error syncing offline edits", error);
         }

@@ -1,6 +1,14 @@
 import type { Browser, Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
-import { app, expectPageSnapshot, isGet, isPost, login, type TestContext } from "./helpers";
+import {
+  app,
+  expectPageSnapshot,
+  holdRequests,
+  isGet,
+  isPost,
+  login,
+  type TestContext,
+} from "./helpers";
 
 const baseURL = `http://localhost:${process.env.APP_SERVER_PORT ?? "5174"}`;
 
@@ -783,6 +791,44 @@ test("a stale-session redirect mid-sync doesn't drop the queued edit, and it flu
   // this time, not just optimistic local state.
   await openList(page, "shopping");
   await expect(page.getByLabel("Edit Offline butter")).toBeVisible();
+});
+
+test("a refresh during a stale-session redirect doesn't drop the queued edit", async ({
+  page,
+  ctx,
+  context,
+}) => {
+  await login(page, ctx.ownerEmail);
+  await openList(page, "shopping");
+  await context.setOffline(true);
+  await page.getByLabel("New item").fill("Offline butter");
+  await page.getByRole("button", { name: "Add" }).click();
+  await expect.poll(() => queuedMutationCount(page)).toBe(1);
+
+  await page.route(shoppingData, async (route) => {
+    if (route.request().method() === "POST") await route.fulfill(app.redirect("/login"));
+    else await route.continue();
+  });
+  // Holds the redirect half way: followed, but still on the list's page.
+  const isLoginData = (url: URL) =>
+    app.requests.navigationData(url) && url.pathname.startsWith("/login");
+  const redirecting = page.waitForRequest((request) => isLoginData(new URL(request.url())));
+  const release = await holdRequests(page, isLoginData);
+
+  await context.setOffline(false);
+  await redirecting;
+  // Coming back to the app refreshes the list.
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.waitForTimeout(300);
+  expect(await queuedMutationCount(page)).toBe(1);
+  release();
+
+  await page.waitForURL("/login");
+  await page.unroute(shoppingData);
+  await login(page, ctx.ownerEmail);
+  await openList(page, "shopping");
+  await expect(page.getByLabel("Edit Offline butter")).toBeVisible();
+  await expect.poll(() => queuedMutationCount(page)).toBe(0);
 });
 
 test("a concurrent addition from another device survives reconnect sync", async ({
