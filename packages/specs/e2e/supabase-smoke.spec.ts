@@ -56,6 +56,9 @@ test("supabase smoke", async ({ page }) => {
   await test.step("go back to home - unread badge should be gone", async () => {
     await page.getByRole("link", { name: "Back to index" }).click();
     await page.waitForURL("/");
+    // Home hides the badge itself at first; a reload shows what's stored.
+    await page.reload();
+    await expect(page.getByRole("link", { name: listName })).toBeVisible();
     const listRow = page.locator("li").filter({ has: page.getByRole("link", { name: listName }) });
     await expect(listRow.getByText("unread")).not.toBeVisible();
   });

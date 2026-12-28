@@ -4,7 +4,7 @@ import type { Response, Route } from "@playwright/test";
 import { app, type RequestMatcher } from "../apps/index.ts";
 
 /** The app under test (`APP=<name>`); see apps/types.ts. */
-export { app, type RequestMatcher };
+export { app };
 
 /** True for the response to a POST to a request `match` names. */
 export const isPost = (match: RequestMatcher) => (response: Response) =>
@@ -99,6 +99,18 @@ export async function holdLoader(
     });
   });
   return { intercepted, release: () => release() };
+}
+
+/** Holds every GET that `match` names until `release()`. */
+export async function holdRequests(page: Page, match: RequestMatcher) {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route(match, async (route, request) => {
+    if (request.method() === "GET") await released;
+    // The page may have moved on meanwhile.
+    await route.continue().catch(() => {});
+  });
+  return release;
 }
 
 /** Waits until the offline store holds a copy of `count` lists. */

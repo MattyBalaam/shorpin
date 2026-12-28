@@ -1,24 +1,12 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
-import { app, isGet, login, type RequestMatcher, waitForPreloadedLists } from "./helpers";
+import { app, holdRequests, isGet, login, waitForPreloadedLists } from "./helpers";
 
 // Opening a list, or going back home from one, shows its saved copy while the
 // server's is on its way.
 
 const baseURL = `http://localhost:${process.env.APP_SERVER_PORT ?? "5174"}`;
 const shoppingData = app.requests.list("shopping");
-
-/** Holds every GET that `match` names until `release()`. */
-async function holdRequests(page: Page, match: RequestMatcher) {
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => (release = resolve));
-  await page.route(match, async (route, request) => {
-    if (request.method() === "GET") await released;
-    // The page may have moved on meanwhile.
-    await route.continue().catch(() => {});
-  });
-  return release;
-}
 
 const holdList = (page: Page) => holdRequests(page, shoppingData);
 
