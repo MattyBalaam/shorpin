@@ -70,7 +70,7 @@ export async function clientLoader({ request, serverLoader }: Route.ClientLoader
 
   // Back from a list: the saved copy at once, then Revalidator loads the
   // server's. Only from a list page, which can't have changed the lists
-  // themselves. Arriving from anywhere else can follow a change (deleting a
+  // themselves, only how many items they have (put right by that load). Arriving from anywhere else can follow a change (deleting a
   // list, signing in), so the saved copy may be wrong and home waits.
   if (cached && isListShown() && !isLaunchUrl(url)) {
     return {

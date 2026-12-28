@@ -88,8 +88,12 @@ clientLoader.hydrate = true as const;
  * or the list on screen is a saved copy the server hasn't confirmed yet
  * (`savedCopy`), when it's sent as soon as it has.
  */
-async function queueEdit(slug: string, request: Request, { savedCopy }: { savedCopy: boolean }) {
-  const formData = await request.formData();
+async function queueEdit(
+  slug: string,
+  route: string,
+  formData: FormData,
+  { savedCopy }: { savedCopy: boolean },
+) {
   const submission = parseSubmission(formData);
 
   const result = v.safeParse(zList, submission.payload);
@@ -123,7 +127,7 @@ async function queueEdit(slug: string, request: Request, { savedCopy }: { savedC
   await enqueueListEdit(
     slug,
     {
-      route: request.url,
+      route,
       fields: formDataToPairs(formData),
       clientId: String(formData.get("clientId") ?? ""),
     },
@@ -160,18 +164,21 @@ const MAX_REJECTED_SYNCS = 5;
 export async function clientAction({ params, request, serverAction }: Route.ClientActionArgs) {
   const slug = params.list;
 
-  if (!navigator.onLine) return queueEdit(slug, request, { savedCopy: false });
-  if (isShowingSavedCopy(slug)) return queueEdit(slug, request, { savedCopy: true });
+  // Checked before anything is awaited: it's what the edit was made to.
+  const offline = !navigator.onLine;
+  const savedCopy = isShowingSavedCopy(slug);
+  // From a clone, because serverAction consumes the original body.
+  const formData = await request.clone().formData();
+
+  if (offline) return queueEdit(slug, request.url, formData, { savedCopy: false });
+  if (savedCopy) return queueEdit(slug, request.url, formData, { savedCopy: true });
 
   // navigator.onLine lags a dropped connection by seconds on mobile, so a
   // request can still fail with the browser reporting online. Fall back to
-  // queueing instead of hitting the error boundary. A clone, because
-  // serverAction consumes the original body. Safe even if the server did
-  // apply the request and only the response was lost: the reconnect sync
-  // rebases rather than replays, and adds carry a stable id.
-  const fallbackRequest = request.clone();
-
-  const syncedSeqs = (await request.clone().formData()).getAll(SYNCED_SEQ).map(Number);
+  // queueing (below) instead of hitting the error boundary. Safe even if the
+  // server did apply the request and only the response was lost: the reconnect
+  // sync rebases rather than replays, and adds carry a stable id.
+  const syncedSeqs = formData.getAll(SYNCED_SEQ).map(Number);
 
   try {
     const result = await withStaleVersionRetry(serverAction);
@@ -187,7 +194,7 @@ export async function clientAction({ params, request, serverAction }: Route.Clie
     return result;
   } catch (error) {
     if (!isNetworkOrServerError(error)) throw error;
-    return queueEdit(slug, fallbackRequest, { savedCopy: false });
+    return queueEdit(slug, request.url, formData, { savedCopy: false });
   }
 }
 
@@ -341,7 +348,9 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
   const refreshOnceOpened = useRef(false);
 
   // Fetches the list again, or if it's still being opened, once it has been:
-  // that request may predate whatever this refresh is for.
+  // that request may predate whatever this refresh is for. Not simply when it's
+  // answered (openingAnswered): that would interrupt the load about to show the
+  // answer, holding it back until this one arrives too.
   const refresh = useEffectEvent(() => {
     if (isAwaitingServer(slug)) {
       refreshOnceOpened.current = true;
