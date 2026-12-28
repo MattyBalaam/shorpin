@@ -63,9 +63,15 @@ test("leaving a list before the server answers still counts as a view", async ({
   await expect(page.getByLabel("Edit Milk")).toBeVisible();
   await page.getByRole("link", { name: "Back to index" }).click();
   await expect(page.getByLabel("New list")).toBeVisible();
-  const refreshed = page.waitForResponse(isGet(app.requests.home));
+  // The view is recorded before the list is answered. The root loader's own
+  // request, to the same address, says nothing about it.
+  const answered = page.waitForResponse(
+    (response) =>
+      isGet(shoppingData)(response) &&
+      new URL(response.url()).searchParams.get("_routes") !== "root",
+  );
   release();
-  await (await refreshed).finished();
+  await (await answered).finished();
   await expect(page.getByText("30 unread")).not.toBeVisible();
 
   // As the server has it, not just the saved copy.
