@@ -5,6 +5,7 @@ import { serializeAppStyleCookie } from "~/lib/app-style";
 import { clearAllOfflineData } from "~/lib/offline-store.client";
 import { PAGE_CACHE_NAME } from "~/lib/page-cache";
 import { supabaseContext } from "~/lib/supabase.middleware";
+import { abandonOpening } from "../list/opening.client";
 
 export async function action({ context }: Route.ActionArgs) {
   const supabase = context.get(supabaseContext);
@@ -17,6 +18,8 @@ export async function action({ context }: Route.ActionArgs) {
 }
 
 export async function clientAction({ serverAction }: Route.ClientActionArgs) {
+  // First, so a list still loading isn't saved after the wipe.
+  abandonOpening();
   await clearAllOfflineData();
   // Mirrors clearAllOfflineData's IndexedDB wipe: the SW's runtime page
   // cache (app/sw.ts) also holds per-user SSR HTML, so it needs the same

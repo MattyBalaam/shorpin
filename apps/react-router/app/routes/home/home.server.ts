@@ -108,6 +108,8 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   };
 }
 
+// Failures carry an error status as well as any message: changes replayed from
+// the offline queue only see the response, and must stay queued.
 export async function action({ request, context }: Route.ActionArgs) {
   const formData = await request.formData();
 
@@ -144,7 +146,7 @@ export async function action({ request, context }: Route.ActionArgs) {
 
     if (listsError) {
       console.error("Error loading owned lists for reorder:", listsError);
-      return null;
+      return data(null, { status: 500 });
     }
 
     const ownedSet = new Set((ownedLists ?? []).map(({ id }) => id));
@@ -168,6 +170,7 @@ export async function action({ request, context }: Route.ActionArgs) {
     const failed = results.find(({ error }) => Boolean(error));
     if (failed?.error) {
       console.error("Error reordering lists:", failed.error);
+      return data(null, { status: 500 });
     }
 
     return null;
@@ -196,9 +199,12 @@ export async function action({ request, context }: Route.ActionArgs) {
 
   if (userListsError) {
     console.error("Error loading list sort order:", userListsError);
-    return report(submission, {
-      error: { formErrors: ["Failed to create list. Please try again."] },
-    });
+    return data(
+      report(submission, {
+        error: { formErrors: ["Failed to create list. Please try again."] },
+      }),
+      { status: 500 },
+    );
   }
 
   const nextSortOrder =
@@ -232,9 +238,12 @@ export async function action({ request, context }: Route.ActionArgs) {
 
   if (error) {
     console.error("Error creating list:", error);
-    return report(submission, {
-      error: { formErrors: ["Failed to create list. Please try again."] },
-    });
+    return data(
+      report(submission, {
+        error: { formErrors: ["Failed to create list. Please try again."] },
+      }),
+      { status: 500 },
+    );
   }
 
   return redirectWithSuccess(

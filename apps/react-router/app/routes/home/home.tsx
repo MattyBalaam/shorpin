@@ -1,5 +1,5 @@
 import { useForm } from "@conform-to/react/future";
-import { Suspense, useEffect, useEffectEvent } from "react";
+import { Suspense, use, useEffect, useEffectEvent } from "react";
 import {
   href,
   type MetaFunction,
@@ -34,6 +34,7 @@ export { clientAction } from "./client-action";
 import { clientLoader, Revalidator } from "./client-cache";
 import { Spinner } from "~/components/spinner/spinner";
 import { Lists, PendingSignUps } from "./components";
+import { preloadLists } from "./preload-lists.client";
 
 export { clientLoader };
 
@@ -60,6 +61,38 @@ export function HydrateFallback() {
 }
 
 clientLoader.hydrate = true;
+
+/**
+ * Saves every list for offline use in the background, once home's own data
+ * has settled ("stale" means a revalidation is about to follow).
+ */
+function PreloadLists({
+  userId,
+  updatedKeyPromise,
+  revalidatePromise,
+}: {
+  userId: string;
+  updatedKeyPromise: Promise<number>;
+  revalidatePromise: Promise<unknown>;
+}) {
+  const isOnline = useIsOnline();
+  const updatedKey = use(updatedKeyPromise);
+  // Home's own snapshot is saved by the time this resolves, which saving the
+  // lists relies on. "stale" makes home load again, but with the same key.
+  use(revalidatePromise);
+
+  useEffect(
+    function preloadListsInBackground() {
+      if (!isOnline) return;
+      const controller = new AbortController();
+      void preloadLists({ userId, updatedKey, signal: controller.signal });
+      return () => controller.abort();
+    },
+    [isOnline, updatedKey, userId],
+  );
+
+  return null;
+}
 
 export default function Index({ loaderData, actionData }: Route.ComponentProps) {
   const { form, fields } = useForm(zCreate, {
@@ -126,6 +159,11 @@ export default function Index({ loaderData, actionData }: Route.ComponentProps) 
         actions={[
           <Suspense key="sign-ups" fallback={null}>
             <Revalidator data={loaderData.revalidatePromise} />
+            <PreloadLists
+              userId={loaderData.userId}
+              updatedKeyPromise={loaderData.updatedKey}
+              revalidatePromise={loaderData.revalidatePromise}
+            />
             <PendingSignUps countPromise={loaderData.waitlistCount} />
           </Suspense>,
           <RouterForm key="sign-out" method="POST" action={href("/logout")}>

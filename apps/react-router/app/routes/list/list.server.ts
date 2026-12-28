@@ -1,8 +1,9 @@
 import { parseSubmission, report } from "@conform-to/react/future";
 
-import { href } from "react-router";
+import { data as withStatus, href } from "react-router";
 import { dataWithError } from "remix-toast";
 import * as v from "valibot";
+import type { Tables } from "@shorpin/database";
 import { isAppStyle } from "~/lib/app-style";
 import { supabaseContext } from "~/lib/supabase.middleware";
 import { requireUser } from "~/lib/supabase.server";
@@ -60,18 +61,62 @@ export function toRpcPayload({
   return explicitDeletes ? { ...idempotent, deletedIds } : idempotent;
 }
 
+// The user's last view comes embedded, rather than as a second query after
+// this one: one Supabase round trip fewer on every list load. list_views'
+// primary key is (list_id, user_id), so filtered to the user it's at most one
+// row.
+export const LIST_SELECT =
+  "id, name, slug, theme_primary, theme_secondary, theme_style, list_items(*), list_views(viewed_at)";
+
+type ListRow = Pick<
+  Tables<"lists">,
+  "id" | "name" | "theme_primary" | "theme_secondary" | "theme_style"
+> & {
+  list_items: Tables<"list_items">[];
+  list_views: Pick<Tables<"list_views">, "viewed_at">[];
+};
+
+/**
+ * What the list page renders from, for a row selected with LIST_SELECT. Shared
+ * with the preload (preload.ts), whose copies stand in for this loader's
+ * offline. Read-only: recording the view is the loader's job alone.
+ */
+export function toListLoaderData(list: ListRow) {
+  const lastViewedAt = list.list_views[0]?.viewed_at ?? 0;
+
+  const items = list.list_items
+    .filter(({ state }) => state === "active")
+    .map((item) => ({
+      id: item.id,
+      value: item.value,
+      state: item.state,
+      updatedAt: item.updated_at,
+      sortOrder: item.sort_order,
+    })) satisfies Items;
+
+  return {
+    defaultValue: {
+      name: list.name,
+      items,
+      themePrimary: list.theme_primary ?? undefined,
+      themeSecondary: list.theme_secondary ?? undefined,
+    },
+    listId: list.id,
+    // Read by root to style the whole page (see useAppStyleOverride).
+    appStyleOverride: isAppStyle(list.theme_style) ? list.theme_style : null,
+    newItemIds: items.filter(({ updatedAt }) => updatedAt > lastViewedAt).map(({ id }) => id),
+  };
+}
+
+export type ListLoaderData = ReturnType<typeof toListLoaderData>;
+
 export async function loader({ request, params: { list }, context }: Route.LoaderArgs) {
   const supabase = context.get(supabaseContext);
   const user = await requireUser(supabase);
 
-  // The user's last view comes embedded, rather than as a second query
-  // after this one: one Supabase round trip fewer on every list load.
-  // list_views' primary key is (list_id, user_id), so it's at most one row.
   const { data, error } = await supabase
     .from("lists")
-    .select(
-      "id, name, slug, theme_primary, theme_secondary, theme_style, list_items(*), list_views(viewed_at)",
-    )
+    .select(LIST_SELECT)
     .eq("slug", list)
     .eq("state", "active")
     .eq("list_views.user_id", user.id)
@@ -95,8 +140,6 @@ export async function loader({ request, params: { list }, context }: Route.Loade
       { status: 404 },
     );
   }
-
-  const lastViewedAt = data.list_views[0]?.viewed_at ?? 0;
 
   const referer = request.headers.get("referer");
   const isSameListRevalidation = (() => {
@@ -136,30 +179,11 @@ export async function loader({ request, params: { list }, context }: Route.Loade
     }
   }
 
-  const items = data.list_items.map((item) => ({
-    id: item.id,
-    value: item.value,
-    state: item.state,
-    updatedAt: item.updated_at,
-    sortOrder: item.sort_order,
-  })) satisfies Items;
-
-  return {
-    defaultValue: {
-      name: data.name,
-      items: items.filter(({ state }) => state === "active"),
-      themePrimary: data.theme_primary ?? undefined,
-      themeSecondary: data.theme_secondary ?? undefined,
-    },
-    listId: data.id,
-    // Read by root to style the whole page (see useAppStyleOverride).
-    appStyleOverride: isAppStyle(data.theme_style) ? data.theme_style : null,
-    newItemIds: items
-      .filter(({ state, updatedAt }) => state === "active" && updatedAt > lastViewedAt)
-      .map(({ id }) => id),
-  };
+  return toListLoaderData(data);
 }
 
+// Failures carry an error status as well as the message: edits sent in the
+// background (opening.client.ts) only see the response, and must stay queued.
 export async function action({ request, params: { list }, context }: Route.ActionArgs) {
   const updatedAt = Date.now();
 
@@ -190,36 +214,45 @@ export async function action({ request, params: { list }, context }: Route.Actio
 
   if (rpcError) {
     console.error("Error mutating list:", rpcError);
-    return {
-      lastResult: report(submission, {
-        error: {
-          issues: [{ message: "Failed to update list. Please try again." }],
-        },
-      }),
-    };
+    return withStatus(
+      {
+        lastResult: report(submission, {
+          error: {
+            issues: [{ message: "Failed to update list. Please try again." }],
+          },
+        }),
+      },
+      { status: 500 },
+    );
   }
 
   const rpcResult = v.safeParse(zMutateListRpcResult, rpcData);
 
   if (!rpcResult.success) {
     console.error("Unexpected mutate_list payload:", rpcData);
-    return {
-      lastResult: report(submission, {
-        error: {
-          issues: [{ message: "Failed to update list. Please try again." }],
-        },
-      }),
-    };
+    return withStatus(
+      {
+        lastResult: report(submission, {
+          error: {
+            issues: [{ message: "Failed to update list. Please try again." }],
+          },
+        }),
+      },
+      { status: 500 },
+    );
   }
 
   if (!rpcResult.output.ok) {
-    return {
-      lastResult: report(submission, {
-        error: {
-          issues: [{ message: "List not found" }],
-        },
-      }),
-    };
+    return withStatus(
+      {
+        lastResult: report(submission, {
+          error: {
+            issues: [{ message: "List not found" }],
+          },
+        }),
+      },
+      { status: 404 },
+    );
   }
 
   const toAdd = Boolean(result.output.new);

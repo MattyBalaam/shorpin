@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures";
-import { expectPageSnapshot, login } from "./helpers";
+import { expectHomeLoaded, expectPageSnapshot, login } from "./helpers";
 
 test("owner can open config modal for their list", async ({ page, ctx }) => {
   await login(page, ctx.ownerEmail);
@@ -49,5 +49,6 @@ test("owner can add a collaborator to a list", async ({ page, ctx }) => {
 test("config modal matches its snapshot", { tag: "@visual" }, async ({ page, ctx }) => {
   await login(page, ctx.ownerEmail);
   await page.goto("/config/shopping");
+  await expectHomeLoaded(page);
   await expectPageSnapshot(page, "list-config");
 });

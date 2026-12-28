@@ -101,6 +101,60 @@ export async function holdLoader(
   return { intercepted, release: () => release() };
 }
 
+/** Holds every GET that `match` names until `release()`. */
+export async function holdRequests(page: Page, match: RequestMatcher) {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route(match, async (route, request) => {
+    if (request.method() === "GET") await released;
+    // The page may have moved on meanwhile.
+    await route.continue().catch(() => {});
+  });
+  return release;
+}
+
+/** How many changes made offline are still waiting to be sent. */
+export function queuedMutationCount(page: Page) {
+  return page.evaluate(
+    ({ database, store }) =>
+      new Promise<number>((resolve, reject) => {
+        const open = indexedDB.open(database);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const count = open.result.transaction(store).objectStore(store).count();
+          count.onsuccess = () => resolve(count.result);
+          count.onerror = () => reject(count.error);
+        };
+      }),
+    app.offlineQueue,
+  );
+}
+
+/** Waits until the offline store holds a copy of `count` lists. */
+export async function waitForPreloadedLists(page: Page, count: number) {
+  await expect
+    .poll(() =>
+      page.evaluate(
+        ({ database, store }) =>
+          new Promise<number>((resolve, reject) => {
+            const open = indexedDB.open(database);
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+              const db = open.result;
+              const records = db.transaction(store, "readonly").objectStore(store).count();
+              records.onerror = () => reject(records.error);
+              records.onsuccess = () => {
+                db.close();
+                resolve(records.result);
+              };
+            };
+          }),
+        app.offlineLists,
+      ),
+    )
+    .toBe(count);
+}
+
 /**
  * Reset the mock DB to its initial seed state for the given test context.
  * Only data belonging to ctx's users is cleared and re-seeded, so parallel
@@ -111,6 +165,16 @@ export async function resetDb(page: Page, ctx: TestContext) {
   await page.request.post(`http://localhost:${mockPort}/test/reset`, {
     data: ctx,
   });
+}
+
+/**
+ * Waits for home's streamed data: the lists and the pending sign-ups arrive
+ * after hydration. Includes hidden links, as home may be behind a dialog.
+ */
+export async function expectHomeLoaded(page: Page) {
+  for (const name of ["Shopping", /pending/]) {
+    await expect(page.getByRole("link", { name, exact: true, includeHidden: true })).toBeAttached();
+  }
 }
 
 /**

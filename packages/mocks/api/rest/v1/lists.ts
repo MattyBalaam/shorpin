@@ -1,7 +1,7 @@
 import { HttpResponse, http } from "msw/http";
-import { delay } from "msw/utils/delay";
 import { lists, listItems, listMembers, listViews, users } from "../../../db.ts";
 import { emailFromRequest } from "../../auth-token.ts";
+import { mockDelay } from "../../../delay.ts";
 
 // Per-test users are `<role>-<uuid>@test.com`; the uuid identifies the tenant.
 function tenantOf(email: string) {
@@ -10,7 +10,7 @@ function tenantOf(email: string) {
 
 export const handlers = [
   http.get("*/rest/v1/lists", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const url = new URL(request.url);
     const email = emailFromRequest(request);
     const user = email ? users.findFirst((q) => q.where({ email })) : null;
@@ -89,6 +89,21 @@ export const handlers = [
       return HttpResponse.json(allLists);
     }
 
+    // The background preload: every list as the list page selects it.
+    if (selectParam.includes("list_views")) {
+      return HttpResponse.json(
+        allLists.map((l) => ({
+          ...l,
+          list_items: listItems
+            .findMany((q) => q.where({ list_id: l.id, state: "active" }))
+            .sort((a, b) => a.sort_order - b.sort_order),
+          list_views: listViews
+            .findMany((q) => q.where({ list_id: l.id, user_id: user.id }))
+            .map((v) => ({ viewed_at: v.viewed_at })),
+        })),
+      );
+    }
+
     return HttpResponse.json(
       allLists.map((l) => ({
         ...l,
@@ -100,7 +115,7 @@ export const handlers = [
   }),
 
   http.post("*/rest/v1/lists", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const body = (await request.json()) as {
       name: string;
       slug: string;
@@ -157,7 +172,7 @@ export const handlers = [
   }),
 
   http.patch("*/rest/v1/lists", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const url = new URL(request.url);
     const body = (await request.json()) as {
       state?: string;

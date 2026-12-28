@@ -1,6 +1,15 @@
 import type { Browser, Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
-import { app, expectPageSnapshot, isGet, isPost, login, type TestContext } from "./helpers";
+import {
+  app,
+  expectPageSnapshot,
+  holdRequests,
+  isGet,
+  isPost,
+  login,
+  queuedMutationCount,
+  type TestContext,
+} from "./helpers";
 
 const baseURL = `http://localhost:${process.env.APP_SERVER_PORT ?? "5174"}`;
 
@@ -18,22 +27,6 @@ async function openList(page: Page, slug: string) {
   await page.goto(listPath(slug));
   await page.waitForURL(listPath(slug));
   await expect(page.locator(`html[data-hydrated-path="${listPath(slug)}"]`)).toBeAttached();
-}
-
-function queuedMutationCount(page: Page) {
-  return page.evaluate(
-    ({ database, store }) =>
-      new Promise<number>((resolve, reject) => {
-        const open = indexedDB.open(database);
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const count = open.result.transaction(store).objectStore(store).count();
-          count.onsuccess = () => resolve(count.result);
-          count.onerror = () => reject(count.error);
-        };
-      }),
-    app.offlineQueue,
-  );
 }
 
 /**
@@ -171,6 +164,43 @@ test("swiping an item far enough deletes it and persists", async ({ page, ctx })
   await expect(page.getByLabel("Edit Milk")).toHaveCount(0);
   await expect(page.getByLabel("Edit Bread")).toBeVisible();
   await expect(page.getByLabel("Edit Eggs")).toBeVisible();
+});
+
+test("deleting items one after another offline removes just those, and keeps an offline add", async ({
+  page,
+  context,
+  ctx,
+}) => {
+  await login(page, ctx.ownerEmail);
+  await openList(page, "shopping");
+  await context.setOffline(true);
+  await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+
+  await page.getByLabel("New item").fill("Offline butter");
+  await page.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByLabel("Edit Offline butter")).toBeVisible();
+  for (const [index, item] of ["Milk", "Bread"].entries()) {
+    // The add scrolled the list to its end.
+    await page.getByLabel(`Reorder ${item}`).scrollIntoViewIfNeeded();
+    await swipeHandle(page, `Reorder ${item}`, {
+      distance: -200,
+      steps: 20,
+      holdBeforeRelease: 200,
+    });
+    await expect(page.getByLabel(`Edit ${item}`)).toHaveCount(0);
+    // Queued once the row has collapsed, after the add before it.
+    await expect.poll(() => queuedMutationCount(page)).toBe(index + 2);
+  }
+
+  const synced = shoppingSaved(page);
+  await context.setOffline(false);
+  await synced;
+
+  await openList(page, "shopping");
+  await expect(page.getByLabel("Edit Eggs")).toBeVisible();
+  await expect(page.getByLabel("Edit Offline butter")).toHaveCount(1);
+  await expect(page.getByLabel("Edit Milk")).toHaveCount(0);
+  await expect(page.getByLabel("Edit Bread")).toHaveCount(0);
 });
 
 test("a quick short fling deletes an item", async ({ page, ctx }) => {
@@ -748,6 +778,111 @@ test("a stale-session redirect mid-sync doesn't drop the queued edit, and it flu
   await expect(page.getByLabel("Edit Offline butter")).toBeVisible();
 });
 
+test.describe("when the database rejects a reconnect sync", () => {
+  // The mock fails any save that adds an item with this name.
+  const REJECTED = "__fail__";
+
+  async function addOffline(page: Page, item: string) {
+    await page.getByLabel("New item").fill(item);
+    await page.getByRole("button", { name: "Add" }).click();
+    await expect.poll(() => queuedMutationCount(page)).toBe(1);
+  }
+
+  test("the edit stays queued and is sent again", async ({ page, ctx, context }) => {
+    await login(page, ctx.ownerEmail);
+    await openList(page, "shopping");
+    await context.setOffline(true);
+    await addOffline(page, "Rejected-butter");
+
+    // Has the first two saves fail in the app itself, by renaming the item.
+    let saves = 0;
+    await page.route(shoppingData, async (route, request) => {
+      if (request.method() !== "POST") return route.continue();
+      saves += 1;
+      if (saves > 2) return route.continue();
+      const body = request.postData() ?? "";
+      expect(body).toContain("Rejected-butter");
+      await route.continue({ postData: body.replaceAll("Rejected-butter", REJECTED) });
+    });
+    await context.setOffline(false);
+
+    await expect.poll(() => saves, { timeout: 15000 }).toBe(3);
+    await expect.poll(() => queuedMutationCount(page)).toBe(0);
+
+    await openList(page, "shopping");
+    await expect(page.getByLabel("Edit Rejected-butter")).toHaveCount(1);
+  });
+
+  test("it stops retrying, but keeps the edit for the next visit", async ({
+    page,
+    ctx,
+    context,
+  }) => {
+    test.slow();
+    await login(page, ctx.ownerEmail);
+    await openList(page, "shopping");
+    await context.setOffline(true);
+    await addOffline(page, REJECTED);
+
+    let saves = 0;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && shoppingData(new URL(request.url()))) saves += 1;
+    });
+    await context.setOffline(false);
+
+    await expect(page.getByText("Couldn't save your changes", { exact: false })).toBeVisible({
+      timeout: 30000,
+    });
+    // Nothing more is sent, straight away or on a timer.
+    await page.waitForTimeout(3000);
+    expect(saves).toBe(5);
+    expect(await queuedMutationCount(page)).toBe(1);
+    await expect(page.getByLabel(`Edit ${REJECTED}`)).toBeVisible();
+
+    await openList(page, "shopping");
+    await expect.poll(() => saves).toBeGreaterThan(5);
+    expect(await queuedMutationCount(page)).toBe(1);
+  });
+});
+
+test("a refresh during a stale-session redirect doesn't drop the queued edit", async ({
+  page,
+  ctx,
+  context,
+}) => {
+  await login(page, ctx.ownerEmail);
+  await openList(page, "shopping");
+  await context.setOffline(true);
+  await page.getByLabel("New item").fill("Offline butter");
+  await page.getByRole("button", { name: "Add" }).click();
+  await expect.poll(() => queuedMutationCount(page)).toBe(1);
+
+  await page.route(shoppingData, async (route) => {
+    if (route.request().method() === "POST") await route.fulfill(app.redirect("/login"));
+    else await route.continue();
+  });
+  // Holds the redirect half way: followed, but still on the list's page.
+  const isLoginData = (url: URL) =>
+    app.requests.navigationData(url) && url.pathname.startsWith("/login");
+  const redirecting = page.waitForRequest((request) => isLoginData(new URL(request.url())));
+  const release = await holdRequests(page, isLoginData);
+
+  await context.setOffline(false);
+  await redirecting;
+  // Coming back to the app refreshes the list.
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.waitForTimeout(300);
+  expect(await queuedMutationCount(page)).toBe(1);
+  release();
+
+  await page.waitForURL("/login");
+  await page.unroute(shoppingData);
+  await login(page, ctx.ownerEmail);
+  await openList(page, "shopping");
+  await expect(page.getByLabel("Edit Offline butter")).toBeVisible();
+  await expect.poll(() => queuedMutationCount(page)).toBe(0);
+});
+
 test("a concurrent addition from another device survives reconnect sync", async ({
   browser,
   ctx,
@@ -1206,6 +1341,41 @@ test("collab sees real-time update when owner adds an item", async ({ browser, c
     await ownerContext.close();
     await collabContext.close();
   }
+});
+
+test("dragging an item keeps an edit to another that's still being saved", async ({
+  page,
+  ctx,
+}) => {
+  await login(page, ctx.ownerEmail);
+  await openList(page, "shopping");
+
+  // The edit's save is never answered, so only the form has the new value.
+  const saves: string[] = [];
+  await page.route(shoppingData, async (route, request) => {
+    if (request.method() !== "POST") return route.continue();
+    saves.push(request.postData() ?? "");
+    if (saves.length > 1) await route.continue();
+  });
+  await page.getByLabel("Edit Bread").click();
+  await page.getByRole("dialog").getByLabel("Item").fill("Rye bread");
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => saves.length).toBe(1);
+
+  // Past the edited item, so that it moves too.
+  const from = await page.getByLabel("Reorder Eggs").boundingBox();
+  const to = await page
+    .getByLabel("Reorder Rye bread")
+    .or(page.getByLabel("Reorder Bread"))
+    .boundingBox();
+  if (!from || !to) throw new Error("Unable to determine drag handle positions");
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2 - 20, { steps: 25 });
+  await page.mouse.up();
+
+  await expect.poll(() => saves.length).toBe(2);
+  expect(saves[1]).toMatch(/Rye(\+|%20| )bread/);
 });
 
 test("reordering items does not create unread or new markers for self", async ({ page, ctx }) => {
