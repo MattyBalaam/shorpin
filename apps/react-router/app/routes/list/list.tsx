@@ -154,6 +154,9 @@ async function queueEdit(slug: string, request: Request, { savedCopy }: { savedC
 // server ignores it.
 const SYNCED_SEQ = "syncedSeq";
 
+// Sends of queued edits the server may refuse before the page stops trying.
+const MAX_REJECTED_SYNCS = 5;
+
 export async function clientAction({ params, request, serverAction }: Route.ClientActionArgs) {
   const slug = params.list;
 
@@ -172,11 +175,15 @@ export async function clientAction({ params, request, serverAction }: Route.Clie
 
   try {
     const result = await withStaleVersionRetry(serverAction);
-    // Only here is it certain that the server has the edits: a redirect (a
+    // Only here is it certain that the server has answered: a redirect (a
     // stale session's, to /login) or an aborted request throws instead. The
     // component can't tell: submit() resolves for both, and early if another
     // navigation or refresh interrupts it.
-    if (syncedSeqs.length > 0) await dequeueMutations(syncedSeqs);
+    if (syncedSeqs.length > 0) {
+      // A failed save is returned, not thrown, whatever its status.
+      if (result.lastResult.error) return { ...result, queued: "rejected" as const };
+      await dequeueMutations(syncedSeqs);
+    }
     return result;
   } catch (error) {
     if (!isNetworkOrServerError(error)) throw error;
@@ -309,14 +316,17 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
     const queued = await listQueuedMutations(listRouteKey(slug));
     if (queued.length === 0) return;
 
-    // Backoff retries (see performRebaseSync) come back through here too —
+    // Backoff retries (see retrySyncLater) come back through here too —
     // only announce the first attempt.
-    if (syncRetryRef.current.attempt === 0) toast.success("Back online - syncing changes");
+    const { attempt, rejected } = syncRetryRef.current;
+    if (attempt === 0 && rejected === 0) toast.success("Back online - syncing changes");
+    syncRequestedRef.current = true;
     syncFetcher.load(window.location.pathname);
   });
 
   const isOnline = useIsOnline({
     onOnline: () => {
+      syncRetryRef.current.rejected = 0;
       void syncIfPending();
     },
   });
@@ -479,14 +489,31 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
   // resubmission below re-fires the effect that calls this function again —
   // syncInFlightRef ignores that re-entrant call rather than racing a second
   // rebase against the queue before the first one has dequeued it.
+  //
+  // For the same reason it only runs when syncIfPending asked for it: edits the
+  // server refused are still queued when that revalidation lands, and would be
+  // sent again at once, forever, rather than after retrySyncLater's delay.
   const syncInFlightRef = useRef(false);
-  const syncRetryRef = useRef({ attempt: 0, timer: 0 });
+  const syncRequestedRef = useRef(false);
+  // `attempt` counts failed fetches, `rejected` saves the server refused.
+  const syncRetryRef = useRef({ attempt: 0, rejected: 0, timer: 0 });
 
   useEffect(() => () => window.clearTimeout(syncRetryRef.current.timer), []);
 
+  /** Starts the sync again, waiting longer after each failure. */
+  const retrySyncLater = useEffectEvent((failures: number) => {
+    const retry = syncRetryRef.current;
+    window.clearTimeout(retry.timer);
+    const delay = Math.min(1000 * 2 ** failures, 30_000);
+    retry.timer = window.setTimeout(() => {
+      if (navigator.onLine) void syncIfPending();
+    }, delay);
+  });
+
   const performRebaseSync = useEffectEvent(
     async (freshData: ListLoaderData & { fromCache: boolean }) => {
-      if (syncInFlightRef.current) return;
+      if (syncInFlightRef.current || !syncRequestedRef.current) return;
+      syncRequestedRef.current = false;
 
       // The fetch can fail just after reconnecting (the connection is still
       // settling) while the submit a moment later succeeds. clientLoader then
@@ -494,13 +521,7 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
       // snapshot that undoes other devices' edits and reorders made
       // meanwhile. Retry with backoff instead.
       if (freshData.fromCache) {
-        const retry = syncRetryRef.current;
-        window.clearTimeout(retry.timer);
-        const delay = Math.min(1000 * 2 ** retry.attempt, 30_000);
-        retry.attempt += 1;
-        retry.timer = window.setTimeout(() => {
-          if (navigator.onLine) void syncIfPending();
-        }, delay);
+        retrySyncLater(syncRetryRef.current.attempt++);
         return;
       }
       syncRetryRef.current.attempt = 0;
@@ -597,7 +618,22 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
   // the server is reachable again.
   useEffect(
     function syncFallbackQueuedEdit() {
-      if (!actionData || !("queued" in actionData) || !navigator.onLine) return;
+      if (!actionData) return;
+      if (!("queued" in actionData)) {
+        // Saves are getting through again.
+        if (!actionData.lastResult.error) syncRetryRef.current.rejected = 0;
+        return;
+      }
+      if (actionData.queued === "rejected") {
+        const retry = syncRetryRef.current;
+        retry.rejected += 1;
+        // It may never succeed, so stop in the end. The edits stay queued for
+        // the next reconnect, or the next time the list is opened.
+        if (retry.rejected < MAX_REJECTED_SYNCS) retrySyncLater(retry.rejected - 1);
+        else toast.error("Couldn't save your changes - they're kept on this device for now");
+        return;
+      }
+      if (!navigator.onLine) return;
       if (actionData.queued === "offline") {
         void syncIfPending();
         return;

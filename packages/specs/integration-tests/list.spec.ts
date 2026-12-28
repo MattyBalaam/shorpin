@@ -7,6 +7,7 @@ import {
   isGet,
   isPost,
   login,
+  queuedMutationCount,
   type TestContext,
 } from "./helpers";
 
@@ -26,22 +27,6 @@ async function openList(page: Page, slug: string) {
   await page.goto(listPath(slug));
   await page.waitForURL(listPath(slug));
   await expect(page.locator(`html[data-hydrated-path="${listPath(slug)}"]`)).toBeAttached();
-}
-
-function queuedMutationCount(page: Page) {
-  return page.evaluate(
-    ({ database, store }) =>
-      new Promise<number>((resolve, reject) => {
-        const open = indexedDB.open(database);
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const count = open.result.transaction(store).objectStore(store).count();
-          count.onsuccess = () => resolve(count.result);
-          count.onerror = () => reject(count.error);
-        };
-      }),
-    app.offlineQueue,
-  );
 }
 
 /**
@@ -791,6 +776,73 @@ test("a stale-session redirect mid-sync doesn't drop the queued edit, and it flu
   // this time, not just optimistic local state.
   await openList(page, "shopping");
   await expect(page.getByLabel("Edit Offline butter")).toBeVisible();
+});
+
+test.describe("when the database rejects a reconnect sync", () => {
+  // The mock fails any save that adds an item with this name.
+  const REJECTED = "__fail__";
+
+  async function addOffline(page: Page, item: string) {
+    await page.getByLabel("New item").fill(item);
+    await page.getByRole("button", { name: "Add" }).click();
+    await expect.poll(() => queuedMutationCount(page)).toBe(1);
+  }
+
+  test("the edit stays queued and is sent again", async ({ page, ctx, context }) => {
+    await login(page, ctx.ownerEmail);
+    await openList(page, "shopping");
+    await context.setOffline(true);
+    await addOffline(page, "Rejected-butter");
+
+    // Has the first two saves fail in the app itself, by renaming the item.
+    let saves = 0;
+    await page.route(shoppingData, async (route, request) => {
+      if (request.method() !== "POST") return route.continue();
+      saves += 1;
+      if (saves > 2) return route.continue();
+      const body = request.postData() ?? "";
+      expect(body).toContain("Rejected-butter");
+      await route.continue({ postData: body.replaceAll("Rejected-butter", REJECTED) });
+    });
+    await context.setOffline(false);
+
+    await expect.poll(() => saves, { timeout: 15000 }).toBe(3);
+    await expect.poll(() => queuedMutationCount(page)).toBe(0);
+
+    await openList(page, "shopping");
+    await expect(page.getByLabel("Edit Rejected-butter")).toHaveCount(1);
+  });
+
+  test("it stops retrying, but keeps the edit for the next visit", async ({
+    page,
+    ctx,
+    context,
+  }) => {
+    test.slow();
+    await login(page, ctx.ownerEmail);
+    await openList(page, "shopping");
+    await context.setOffline(true);
+    await addOffline(page, REJECTED);
+
+    let saves = 0;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && shoppingData(new URL(request.url()))) saves += 1;
+    });
+    await context.setOffline(false);
+
+    await expect(page.getByText("Couldn't save your changes", { exact: false })).toBeVisible({
+      timeout: 30000,
+    });
+    // Nothing more is sent, straight away or on a timer.
+    await page.waitForTimeout(3000);
+    expect(saves).toBe(5);
+    expect(await queuedMutationCount(page)).toBe(1);
+    await expect(page.getByLabel(`Edit ${REJECTED}`)).toBeVisible();
+
+    await openList(page, "shopping");
+    await expect.poll(() => saves).toBeGreaterThan(5);
+    expect(await queuedMutationCount(page)).toBe(1);
+  });
 });
 
 test("a refresh during a stale-session redirect doesn't drop the queued edit", async ({

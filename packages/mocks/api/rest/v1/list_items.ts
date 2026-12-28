@@ -68,6 +68,13 @@ export const handlers = [
       return HttpResponse.json({ ok: false, reason: "not_found" });
     }
 
+    if (body.p_payload.newItems?.includes("__fail__")) {
+      return HttpResponse.json(
+        { code: "PGRST000", message: "Simulated DB error" },
+        { status: 500 },
+      );
+    }
+
     let hasItemMutation = false;
     const updatedAt = body.p_mutated_at;
     const itemsPayload = body.p_payload.items ?? [];

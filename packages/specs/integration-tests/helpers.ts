@@ -113,6 +113,23 @@ export async function holdRequests(page: Page, match: RequestMatcher) {
   return release;
 }
 
+/** How many changes made offline are still waiting to be sent. */
+export function queuedMutationCount(page: Page) {
+  return page.evaluate(
+    ({ database, store }) =>
+      new Promise<number>((resolve, reject) => {
+        const open = indexedDB.open(database);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const count = open.result.transaction(store).objectStore(store).count();
+          count.onsuccess = () => resolve(count.result);
+          count.onerror = () => reject(count.error);
+        };
+      }),
+    app.offlineQueue,
+  );
+}
+
 /** Waits until the offline store holds a copy of `count` lists. */
 export async function waitForPreloadedLists(page: Page, count: number) {
   await expect

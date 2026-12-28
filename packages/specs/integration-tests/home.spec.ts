@@ -6,6 +6,7 @@ import {
   isGet,
   isPost,
   login,
+  queuedMutationCount,
   waitForPreloadedLists,
 } from "./helpers";
 
@@ -138,6 +139,29 @@ test("a stale-session redirect during reconnect sync doesn't drop a queued list,
   // retry (not just onOnline) can pick this queued entry back up.
   await page.reload();
   await expect(page.getByRole("link", { name: "Camping" })).toBeVisible({ timeout: 10000 });
+});
+
+test("a list created offline stays pending if the server fails to create it", async ({
+  page,
+  ctx,
+  context,
+}) => {
+  await login(page, ctx.ownerEmail);
+
+  await context.setOffline(true);
+  // The mock rejects this name with a database error.
+  await page.getByLabel("New list").fill("__fail__");
+  await page.getByRole("button", { name: "Add" }).click();
+  await expect.poll(() => queuedMutationCount(page)).toBe(1);
+
+  const replayed = page.waitForResponse(isPost(app.requests.homeReplay));
+  await context.setOffline(false);
+  await (await replayed).finished();
+
+  // Long enough for a wrongly delivered entry to be dropped.
+  await page.waitForTimeout(500);
+  expect(await queuedMutationCount(page)).toBe(1);
+  await expect(page.getByText("__fail__ (pending", { exact: false })).toBeVisible();
 });
 
 test("owner sees their two lists", async ({ page, ctx }) => {
