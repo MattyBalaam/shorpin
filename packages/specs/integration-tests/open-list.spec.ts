@@ -20,6 +20,13 @@ async function addItem(page: Page, value: string) {
   await page.getByRole("button", { name: "Add" }).click();
 }
 
+async function editItem(page: Page, from: string, to: string) {
+  await page.getByLabel(`Edit ${from}`, { exact: true }).click();
+  await page.getByRole("dialog").getByLabel("Item").fill(to);
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect(page.getByLabel(`Edit ${to}`, { exact: true })).toBeVisible();
+}
+
 test("a saved list opens before the server answers, which still brings the new markers", async ({
   page,
   ctx,
@@ -146,6 +153,87 @@ test("edits made before the server answers keep another member's changes", async
     await ownerContext.close();
     await collabContext.close();
   }
+});
+
+test("edits made while the first ones are being sent keep another member's changes", async ({
+  browser,
+  ctx,
+}) => {
+  const ownerContext = await browser.newContext({ baseURL });
+  const collabContext = await browser.newContext({ baseURL });
+  try {
+    const ownerPage = await ownerContext.newPage();
+    const collabPage = await collabContext.newPage();
+    await loginWithSavedLists(ownerPage, ctx.ownerEmail, 2);
+    await login(collabPage, ctx.collabEmail);
+
+    const release = await holdList(ownerPage);
+    // Saves the first edits, but holds back the response.
+    let markSaved!: () => void;
+    let answer!: () => void;
+    const saved = new Promise<void>((resolve) => (markSaved = resolve));
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    let sends = 0;
+    await ownerPage.route(
+      (url) => url.pathname === "/lists/shopping",
+      async (route, request) => {
+        if (request.method() !== "POST") return route.continue();
+        sends += 1;
+        if (sends > 1) return route.continue();
+        const response = await route.fetch();
+        markSaved();
+        await answered;
+        await route.fulfill({ response });
+      },
+    );
+
+    await ownerPage.getByRole("link", { name: "Shopping" }).click();
+    await editItem(ownerPage, "Bread", "Rye bread");
+    release();
+    await saved;
+
+    // Both something the owner left alone, and what they've just changed.
+    await collabPage.goto("/lists/shopping");
+    await editItem(collabPage, "Milk", "Oat milk");
+    await editItem(collabPage, "Rye bread", "Sourdough");
+    await collabPage.goto("/lists/shopping");
+    await expect(collabPage.getByLabel("Edit Sourdough")).toBeVisible();
+
+    await addItem(ownerPage, "Olives");
+    await expect(ownerPage.getByLabel("Edit Olives")).toBeVisible();
+    answer();
+
+    // On the owner's page, then as the server has it.
+    await expect(ownerPage.getByLabel("Edit Sourdough")).toBeVisible();
+    expect(sends).toBe(2);
+    await collabPage.goto("/lists/shopping");
+    for (const page of [ownerPage, collabPage]) {
+      for (const item of ["Oat milk", "Sourdough", "Olives"]) {
+        await expect(page.getByLabel(`Edit ${item}`, { exact: true })).toHaveCount(1);
+      }
+    }
+  } finally {
+    await ownerContext.close();
+    await collabContext.close();
+  }
+});
+
+test("a list opens from its saved copy after starting on its delete page", async ({
+  page,
+  ctx,
+}) => {
+  await loginWithSavedLists(page, ctx.ownerEmail, 2);
+  await page.goto("/lists/shopping/confirm-delete");
+  await expect(
+    page.locator('html[data-hydrated-path="/lists/shopping/confirm-delete"]'),
+  ).toBeAttached();
+  await page.getByRole("link", { name: "I do not" }).click();
+  await expect(page.getByLabel("New list")).toBeVisible();
+
+  const release = await holdList(page);
+  await page.getByRole("link", { name: "Shopping" }).click();
+  await expect(page.getByLabel("Edit Milk")).toBeVisible();
+  release();
 });
 
 test("an edit made before the server answers is saved even after leaving the list", async ({

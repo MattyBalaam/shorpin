@@ -172,6 +172,16 @@ test("preloading lists on reconnect keeps a list's queued offline edits", async 
   await expect(page.getByLabel("Edit Milk")).toBeVisible();
 });
 
+test("a deleted list's saved copy is removed", async ({ page, ctx }) => {
+  await login(page, ctx.ownerEmail);
+  await waitForPreloadedLists(page, 2);
+
+  await page.goto("/lists/owner-empty/confirm-delete");
+  await page.getByRole("button", { name: "Yes" }).click();
+  await page.waitForURL("/");
+  await waitForPreloadedLists(page, 1);
+});
+
 test("cancelling the network error modal goes back to the previous page", async ({
   page,
   context,

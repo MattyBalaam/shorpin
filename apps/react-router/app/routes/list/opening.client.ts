@@ -1,14 +1,16 @@
+import { href } from "react-router";
 import { pairsToFormData } from "~/lib/form-data-codec";
 import { isSuccessfulReplay } from "~/lib/mutation-replay";
 import { type ListItemRef, toItemRefs } from "~/lib/offline-merge";
 import {
-  dequeueMutations,
+  confirmListEdits,
   getListSnapshot,
   listQueuedMutations,
   listRouteKey,
   saveListSnapshot,
 } from "~/lib/offline-store.client";
 import type { ListLoaderData } from "./list.server";
+import type { PreloadedList } from "./preload";
 import { rebaseSubmission } from "./rebase-submission";
 
 // Opening a list shows its saved copy at once, while the server's answer is
@@ -18,7 +20,10 @@ import { rebaseSubmission } from "./rebase-submission";
 
 interface Opening {
   slug: string;
-  /** The saved copy's items: what edits made meanwhile are based on. */
+  /**
+   * What edits made meanwhile are based on: the saved copy's items, then
+   * those last sent.
+   */
   shown: ListItemRef[];
   /** The opening request. Its answer has the visit's "new" markers. */
   fresh: Promise<ListLoaderData>;
@@ -28,6 +33,8 @@ interface Opening {
   claimed: boolean;
   /** Set once edits can go straight to the server again. */
   confirmed: boolean;
+  /** Whether edits have been sent, which makes `fresh` out of date. */
+  sent: boolean;
   /** Edits being sent, resolving to whether the server has them all. */
   sending: Promise<boolean> | null;
 }
@@ -37,9 +44,14 @@ let opening: Opening | null = null;
 /** The list on screen, so a load can tell opening one from refreshing it. */
 let shownSlug: string | null = null;
 
-// A page loaded at a list hydrates from the server's own data, without a
-// request, so there's nothing to be gained from the saved copy.
-let hydrating = window.location.pathname.startsWith("/lists/");
+/**
+ * A page loaded at a list hydrates from the server's own data, without a
+ * request, so there's nothing to be gained from the saved copy. root.tsx sets
+ * the attribute once the page has hydrated.
+ */
+function isHydrating() {
+  return document.documentElement.dataset.hydratedPath === undefined;
+}
 
 /** Bumped by abandonOpening, so a late answer isn't saved after signing out. */
 let generation = 0;
@@ -136,8 +148,7 @@ export async function loadList(
   signal: AbortSignal,
   serverLoader: () => Promise<ListLoaderData>,
 ) {
-  const isOpening = shownSlug !== slug && !hydrating;
-  hydrating = false;
+  const isOpening = shownSlug !== slug && !isHydrating();
 
   if (!isOpening) return { ...(await refreshList(slug, serverLoader)), fromCache: false };
 
@@ -163,6 +174,7 @@ export async function loadList(
     answered: false,
     claimed: false,
     confirmed: false,
+    sent: false,
     sending: null,
   };
   opening = started;
@@ -216,9 +228,19 @@ export function sendEditsToSavedCopy(slug: string): Promise<boolean> {
   return current.sending;
 }
 
-async function sendQueued({ slug, fresh }: Opening) {
+/** The list as the server has it now, without recording a view. */
+async function fetchItems(slug: string) {
+  const response = await fetch(href("/preload-lists"), { redirect: "manual" });
+  if (!response.ok) return null;
+  const lists = (await response.json()) as PreloadedList[];
+  const list = lists.find((candidate) => candidate.slug === slug);
+  return list ? toItemRefs(list.data.defaultValue.items) : null;
+}
+
+async function sendQueued(current: Opening) {
+  const { slug } = current;
   try {
-    const freshItems = toItemRefs((await fresh).defaultValue.items);
+    const opened = toItemRefs((await current.fresh).defaultValue.items);
 
     // Again until none are left: more can be queued while a request is out.
     while (true) {
@@ -230,15 +252,26 @@ async function sendQueued({ slug, fresh }: Opening) {
       if (!latest) return true;
       if (!snapshot) return false;
 
+      // Other members may have changed the list since the last batch went.
+      const freshItems = current.sent ? await fetchItems(slug) : opened;
+      if (!freshItems) return false;
+
       const body = pairsToFormData(latest.fields);
       rebaseSubmission(body, {
         baseline: snapshot.baseline,
         desired: snapshot.desired,
         fresh: freshItems,
       });
+      current.sent = true;
       const response = await fetch(latest.route, { method: "POST", body });
       if (!isSuccessfulReplay(response)) return false;
-      await dequeueMutations(queued.map(({ seq }) => seq));
+      // Before anything is awaited, so an edit made next is based on it.
+      current.shown = snapshot.desired;
+      await confirmListEdits(
+        slug,
+        queued.map(({ seq }) => seq),
+        snapshot.desired,
+      );
     }
   } catch (error) {
     console.warn("Couldn't send edits made while the list was loading", error);

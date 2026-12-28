@@ -105,12 +105,13 @@ export async function saveListSnapshot<TLoaderData>(
 
 /**
  * Saves snapshots downloaded in the background (see preload-lists.client.ts),
- * giving way to anything that happened since the download began at `startedAt`:
+ * and removes those of lists the user no longer has. Gives way to anything that
+ * happened since the download began at `startedAt`:
  *
  * - a list with queued offline edits, whose baseline/desired must survive
  *   until they sync, keeps its snapshot;
  * - so does a list opened meanwhile, whose own load is newer;
- * - nothing is written once `userId` has signed out (clearAllOfflineData
+ * - nothing changes once `userId` has signed out (clearAllOfflineData
  *   removes the home snapshot along with the rest).
  *
  * One transaction, so none of those can change between the check and the write.
@@ -142,6 +143,16 @@ export async function putPreloadedListSnapshots(
           ]);
           if (queued > 0 || (existing && existing.cachedAt >= startedAt)) return;
           store.put(snapshot);
+        }),
+      );
+
+      const current = new Set(snapshots.map(({ slug }) => slug));
+      const saved = await requestToPromise(store.getAll() as IDBRequest<ListSnapshot[]>);
+      await Promise.all(
+        saved.map(async ({ slug, cachedAt }) => {
+          if (current.has(slug) || cachedAt >= startedAt) return;
+          if ((await requestToPromise(queue.count(listRouteKey(slug)))) > 0) return;
+          store.delete(slug);
         }),
       );
     },
@@ -239,6 +250,28 @@ export async function dequeueMutations(seqs: number[]): Promise<void> {
   await tx(STORES.mutationQueue, "readwrite", (transaction) => {
     const store = transaction.objectStore(STORES.mutationQueue);
     for (const seq of seqs) store.delete(seq);
+  });
+}
+
+/**
+ * Drops a list's queued edits once the server has them. Any queued since are
+ * from here on based on `sent`, the items those edits ended up with, so
+ * sending them doesn't apply the first ones again.
+ */
+export async function confirmListEdits(
+  slug: string,
+  seqs: number[],
+  sent: ListItemRef[],
+): Promise<void> {
+  await tx([STORES.listSnapshots, STORES.mutationQueue], "readwrite", async (transaction) => {
+    const queue = transaction.objectStore(STORES.mutationQueue);
+    for (const seq of seqs) queue.delete(seq);
+
+    const store = transaction.objectStore(STORES.listSnapshots);
+    const existing = await requestToPromise(
+      store.get(slug) as IDBRequest<ListSnapshot | undefined>,
+    );
+    if (existing) store.put({ ...existing, baseline: sent });
   });
 }
 
