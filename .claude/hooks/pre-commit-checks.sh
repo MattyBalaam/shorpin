@@ -101,6 +101,8 @@ for f in "${STAGED[@]}"; do
     apps/*/*) app=${f#apps/}; TARGETS+=("${app%%/*} *") ;;
     # Needs a real Supabase instance: its own runner, not this one.
     packages/specs/e2e/* | packages/specs/playwright.supabase.config.ts) ;;
+    # Needs a live deployment: CI's deploy job runs it.
+    packages/specs/deploy/* | packages/specs/playwright.deploy.config.ts) ;;
     # An app's adapter: that app's full suite. The shared adapter files: all.
     packages/specs/apps/*.ts)
       app=$(basename "$f" .ts)

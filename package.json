@@ -21,6 +21,7 @@
     "test": "pnpm --recursive test",
     "test:unit": "pnpm --recursive --if-present test:unit",
     "test:e2e": "pnpm --filter @shorpin/specs test:e2e",
+    "test:deploy": "pnpm --filter @shorpin/specs test:deploy",
     "test:integration": "pnpm --filter @shorpin/specs test:integration",
     "test:visual": "pnpm --filter @shorpin/specs test:integration --project iphone-pro-max --project laptop",
     "test:visual:update": "pnpm --filter @shorpin/specs test:integration --project iphone-pro-max --project laptop --update-snapshots",
