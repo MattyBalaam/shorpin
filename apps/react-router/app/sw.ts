@@ -17,9 +17,8 @@ import { ExpirationPlugin } from "workbox-expiration";
 import { matchPrecache, precacheAndRoute } from "workbox-precaching";
 import { registerRoute } from "workbox-routing";
 import { NetworkFirst } from "workbox-strategies";
-import { pairsToFormData } from "~/lib/form-data-codec";
 import { LAUNCH_PARAM } from "~/lib/default-list";
-import { isSuccessfulReplay } from "~/lib/mutation-replay";
+import { sendHomeQueue } from "~/lib/home-queue.client";
 import { isCacheablePageUrl, PAGE_CACHE_NAME } from "~/lib/page-cache";
 import { SKIP_WAITING } from "~/lib/service-worker-messages";
 
@@ -94,78 +93,16 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-// Best-effort backstop for draining simple queued mutations (list creation,
-// list reordering — see home/client-action.ts's kinds) if the tab closes
-// before the `online` event listener in useIsOnline gets a chance to. Not
-// supported on Safari/iOS (no SyncManager there); the `online` event
+// Best-effort backstop for sending lists created or reordered offline if the
+// tab closes before the `online` event listener in useIsOnline gets a chance
+// to. Not supported on Safari/iOS (no SyncManager there); the `online` event
 // listener remains the universal, primary sync trigger everywhere. Does NOT
-// handle list-mutate entries — those need the rebase step in list.tsx's
+// handle list edits — those need the rebase step in list.tsx's
 // performRebaseSync, which requires the React Router client runtime and
 // isn't available in a service worker.
 self.addEventListener("sync", (event) => {
   const syncEvent = event as SyncEvent;
   if (syncEvent.tag !== "drain-mutation-queue") return;
 
-  syncEvent.waitUntil(drainSimpleMutations());
+  syncEvent.waitUntil(sendHomeQueue());
 });
-
-const DB_NAME = "shorpin-offline";
-const MUTATION_QUEUE_STORE = "mutation-queue";
-
-interface QueuedMutation {
-  seq: number;
-  route: string;
-  routeKey: string;
-  kind: "list-mutate" | "create-list" | "reorder-lists";
-  fields: Array<[string, string]>;
-}
-
-function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-async function getSimpleQueuedMutations(): Promise<QueuedMutation[]> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction(MUTATION_QUEUE_STORE, "readonly");
-    const request = transaction.objectStore(MUTATION_QUEUE_STORE).getAll();
-    request.onsuccess = () => {
-      const all = request.result as QueuedMutation[];
-      resolve(all.filter((entry) => entry.kind !== "list-mutate"));
-    };
-    request.onerror = () => reject(request.error);
-  });
-}
-
-async function dequeueMutation(seq: number): Promise<void> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction(MUTATION_QUEUE_STORE, "readwrite");
-    transaction.objectStore(MUTATION_QUEUE_STORE).delete(seq);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
-  });
-}
-
-async function drainSimpleMutations(): Promise<void> {
-  const queued = await getSimpleQueuedMutations();
-
-  for (const entry of queued) {
-    try {
-      const response = await fetch(entry.route, {
-        method: "POST",
-        body: pairsToFormData(entry.fields),
-      });
-      if (!isSuccessfulReplay(response)) return;
-      await dequeueMutation(entry.seq);
-    } catch {
-      // Still offline — stop here, the rest retries on the next sync event
-      // or the next foreground reconnect.
-      return;
-    }
-  }
-}

@@ -1,7 +1,7 @@
 import { HttpResponse, http } from "msw/http";
-import { delay } from "msw/utils/delay";
 import { lists, listItems, listMembers, listViews, users } from "../../../db.ts";
 import { emailFromRequest } from "../../auth-token.ts";
+import { mockDelay } from "../../../delay.ts";
 
 function hasListAccess(userId: string, listId: string) {
   const owned = lists.findFirst((q) => q.where({ id: listId, user_id: userId }));
@@ -12,7 +12,7 @@ function hasListAccess(userId: string, listId: string) {
 
 export const handlers = [
   http.get("*/rest/v1/list_items", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const url = new URL(request.url);
     const listId = url.searchParams.get("list_id")?.replace("eq.", "");
     const state = url.searchParams.get("state")?.replace("eq.", "") as
@@ -39,7 +39,7 @@ export const handlers = [
   }),
 
   http.post("*/rest/v1/rpc/mutate_list", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const email = emailFromRequest(request);
     const user = email ? users.findFirst((q) => q.where({ email })) : null;
     if (!user) return HttpResponse.json([], { status: 401 });
@@ -51,6 +51,8 @@ export const handlers = [
         newItems?: string[];
         newItemIds?: string[];
         deletedIds?: string[];
+        editedIds?: string[];
+        reordered?: boolean;
         items?: Array<{ id: string; value: string }>;
         themePrimary?: string;
         themeSecondary?: string;
@@ -68,6 +70,13 @@ export const handlers = [
       return HttpResponse.json({ ok: false, reason: "not_found" });
     }
 
+    if (body.p_payload.newItems?.includes("__fail__")) {
+      return HttpResponse.json(
+        { code: "PGRST000", message: "Simulated DB error" },
+        { status: 500 },
+      );
+    }
+
     let hasItemMutation = false;
     const updatedAt = body.p_mutated_at;
     const itemsPayload = body.p_payload.items ?? [];
@@ -77,6 +86,9 @@ export const handlers = [
       return maxOrder + 1;
     };
 
+    // Mirrors mutate_list (migration 20261229000000): without these keys every
+    // submitted value and position counts.
+    const { editedIds, reordered = true } = body.p_payload;
     const submittedIds = new Set<string>();
 
     for (const [index, item] of itemsPayload.entries()) {
@@ -84,12 +96,16 @@ export const handlers = [
 
       const existing = listItems.findFirst((q) => q.where({ id: item.id, list_id: list.id }));
       if (!existing) continue;
-      if (existing.value === item.value && existing.sort_order === index) continue;
+      const isEdited = existing.value !== item.value && (!editedIds || editedIds.includes(item.id));
+      const isMoved = reordered && existing.sort_order !== index;
+      if (!isEdited && !isMoved) continue;
 
       await listItems.update((q) => q.where({ id: item.id }), {
         data(draft) {
+          if (isMoved) draft.sort_order = index;
+          // updated_at is what makes an item unread, so a move leaves it.
+          if (!isEdited) return;
           draft.value = item.value;
-          draft.sort_order = index;
           draft.updated_at = updatedAt;
         },
       });
@@ -107,7 +123,7 @@ export const handlers = [
       const toDelete = new Set(Array.isArray(deletedIds) ? deletedIds : []);
       removedItems = activeItems.filter((item) => toDelete.has(item.id));
 
-      if (submittedIds.size > 0) {
+      if (reordered && submittedIds.size > 0) {
         const unseen = activeItems
           .filter((item) => !submittedIds.has(item.id) && !toDelete.has(item.id))
           .sort((a, b) => a.sort_order - b.sort_order || a.updated_at - b.updated_at);
@@ -247,7 +263,7 @@ export const handlers = [
   }),
 
   http.post("*/rest/v1/list_items", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const isUpsert = (request.headers.get("Prefer") ?? "").includes("resolution=merge-duplicates");
     const rawBody = await request.json();
 
@@ -315,7 +331,7 @@ export const handlers = [
   }),
 
   http.patch("*/rest/v1/list_items", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const url = new URL(request.url);
     const body = (await request.json()) as {
       value?: string;
@@ -347,7 +363,7 @@ export const handlers = [
   }),
 
   http.delete("*/rest/v1/list_items", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const url = new URL(request.url);
     const idsParam = url.searchParams.get("id") ?? "";
     const inMatch = idsParam.match(/^in\.\((.+)\)$/);

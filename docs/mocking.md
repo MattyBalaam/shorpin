@@ -58,6 +58,15 @@ The server intercepts all Supabase calls before they hit the network, so no real
 
 `packages/mocks/server.ts` runs under plain Node (not Vite), so it keeps using `setupServer` from `msw/node`. Handlers import from the v3 entrypoints: `msw/http` for `http`/`HttpResponse` and `msw/utils/<name>` for utilities like `delay`.
 
+## Simulating a slow backend
+
+The dev login page (`/login` in `pnpm dev` and previews) has a **Mock backend speed** choice: Normal, Slow (+0.5s per request) or Very slow (+1.5s). It applies as soon as it's picked, signed in or not, and lasts for the browser session. While it's on, a banner says so.
+
+- **Per request, so delays add up.** A page whose loader makes three Supabase calls in turn takes three delays; calls made in parallel take one. That is the point: it shows which pages wait on chains of queries.
+- **Per browser.** The choice is a `shorpin-mock-speed` cookie. The app's server passes it to the mock as an `x-mock-speed` header on each Supabase request ([supabase.server.ts](../apps/react-router/app/lib/supabase.server.ts)), and the mock waits accordingly ([delay.ts](../packages/mocks/delay.ts)). Parallel tests and other people on the same preview aren't slowed.
+- **New handlers must start with `await mockDelay(request)`**, not msw's `delay()`, or they'll ignore the setting.
+- **Only the backend is slow.** Requests between the browser and the app (pages, scripts, styles) aren't; use the browser's network throttling for those. Realtime isn't slowed either: supabase-js doesn't send custom headers with broadcasts.
+
 ## Key files
 
 | File                                                                             | Purpose                                                                                                                                                                                                                                                         |

@@ -108,6 +108,8 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   };
 }
 
+// Failures carry an error status as well as any message: changes replayed from
+// the offline queue only see the response, and must stay queued.
 export async function action({ request, context }: Route.ActionArgs) {
   const formData = await request.formData();
 
@@ -144,7 +146,7 @@ export async function action({ request, context }: Route.ActionArgs) {
 
     if (listsError) {
       console.error("Error loading owned lists for reorder:", listsError);
-      return null;
+      return data(null, { status: 500 });
     }
 
     const ownedSet = new Set((ownedLists ?? []).map(({ id }) => id));
@@ -168,6 +170,7 @@ export async function action({ request, context }: Route.ActionArgs) {
     const failed = results.find(({ error }) => Boolean(error));
     if (failed?.error) {
       console.error("Error reordering lists:", failed.error);
+      return data(null, { status: 500 });
     }
 
     return null;
@@ -181,7 +184,7 @@ export async function action({ request, context }: Route.ActionArgs) {
     return report(submission);
   }
 
-  const listName = result.output["new-list"];
+  const { "new-list": listName, newListId } = result.output;
   const baseSlug = slugify(listName);
 
   const supabase = context.get(supabaseContext);
@@ -196,9 +199,12 @@ export async function action({ request, context }: Route.ActionArgs) {
 
   if (userListsError) {
     console.error("Error loading list sort order:", userListsError);
-    return report(submission, {
-      error: { formErrors: ["Failed to create list. Please try again."] },
-    });
+    return data(
+      report(submission, {
+        error: { formErrors: ["Failed to create list. Please try again."] },
+      }),
+      { status: 500 },
+    );
   }
 
   const nextSortOrder =
@@ -213,8 +219,12 @@ export async function action({ request, context }: Route.ActionArgs) {
 
   let slug = resolveSlug(baseSlug, matches?.map((m: { slug: string }) => m.slug) ?? []);
 
+  const redirectToCreated = (list: string) =>
+    redirectWithSuccess(href("/lists/:list", { list }), `List "${listName}" created successfully!`);
+
   const insertList = (candidate: string) =>
     supabase.from("lists").insert({
+      id: newListId,
       name: listName,
       slug: candidate,
       user_id: user.id,
@@ -222,6 +232,19 @@ export async function action({ request, context }: Route.ActionArgs) {
     });
 
   let { error } = await insertList(slug);
+
+  // The id is taken if an earlier copy of this request already got through.
+  if (error?.code === UNIQUE_VIOLATION && newListId) {
+    const { data: created } = await supabase
+      .from("lists")
+      .select("slug, state")
+      .eq("id", newListId)
+      .maybeSingle();
+
+    // Deleted again since: it shouldn't come back.
+    if (created?.state === "deleted") return redirect(href("/"));
+    if (created) return redirectToCreated(created.slug);
+  }
 
   // RLS hides other users' lists from the lookup above, so the slug can still
   // collide. Fall back to a random suffix rather than probing sequentially.
@@ -232,13 +255,13 @@ export async function action({ request, context }: Route.ActionArgs) {
 
   if (error) {
     console.error("Error creating list:", error);
-    return report(submission, {
-      error: { formErrors: ["Failed to create list. Please try again."] },
-    });
+    return data(
+      report(submission, {
+        error: { formErrors: ["Failed to create list. Please try again."] },
+      }),
+      { status: 500 },
+    );
   }
 
-  return redirectWithSuccess(
-    href("/lists/:list", { list: slug }),
-    `List "${listName}" created successfully!`,
-  );
+  return redirectToCreated(slug);
 }

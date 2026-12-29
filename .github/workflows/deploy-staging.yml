@@ -71,12 +71,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Push the branch's migrations to the e2e project
-        # Same connection as ci.yml's e2e job; see its comments for the
-        # session pooler and the URL-derived project ref.
+        # Same command as ci.yml's e2e job; see its comments for the session
+        # pooler, the URL-derived project ref and --yes.
         run: |
           project_ref=$(node -e 'process.stdout.write(new URL(process.env.SUPABASE_URL).hostname.split(".")[0])')
           encoded_password=$(node -e 'process.stdout.write(encodeURIComponent(process.env.SUPABASE_DB_PASSWORD))')
-          pnpm exec supabase db push --db-url "postgresql://postgres.${project_ref}:${encoded_password}@${SUPABASE_POOLER_HOST}:5432/postgres"
+          pnpm exec supabase db push --yes --db-url "postgresql://postgres.${project_ref}:${encoded_password}@${SUPABASE_POOLER_HOST}:5432/postgres"
         env:
           SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL }}
           SUPABASE_DB_PASSWORD: ${{ secrets.E2E_SUPABASE_DB_PASSWORD }}

@@ -1,10 +1,10 @@
 import { HttpResponse, http } from "msw/http";
-import { delay } from "msw/utils/delay";
 import { listMembers } from "../../../db.ts";
+import { mockDelay } from "../../../delay.ts";
 
 export const handlers = [
   http.get("*/rest/v1/list_members", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const url = new URL(request.url);
     const listId = url.searchParams.get("list_id")?.replace("eq.", "") ?? "";
     const members = listMembers.findMany((q) => q.where({ list_id: listId }));
@@ -12,7 +12,7 @@ export const handlers = [
   }),
 
   http.post("*/rest/v1/list_members", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const body = (await request.json()) as
       | { list_id: string; user_id: string }
       | Array<{ list_id: string; user_id: string }>;
@@ -28,7 +28,7 @@ export const handlers = [
   }),
 
   http.delete("*/rest/v1/list_members", async ({ request }) => {
-    await delay();
+    await mockDelay(request);
     const url = new URL(request.url);
     const listId = url.searchParams.get("list_id")?.replace("eq.", "");
     const userIdParam = url.searchParams.get("user_id") ?? "";
