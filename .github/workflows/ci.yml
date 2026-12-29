@@ -205,18 +205,19 @@ jobs:
           cat server.log
           exit 1
 
-  # The shared suite, once per app (packages/specs, README "Monorepo").
+  # The shared suite, once per app (packages/specs, README "Monorepo"), split
+  # into shards that run at the same time (packages/specs/integration-tests/
+  # README.md "CI").
   integration-app:
-    name: integration (${{ matrix.app }})
+    name: integration (${{ matrix.app }}, ${{ matrix.shard }})
     if: github.event_name == 'pull_request'
     needs: [apps, playwright-version]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     strategy:
       fail-fast: false
       matrix:
         app: ${{ fromJSON(needs.apps.outputs.all) }}
+        shard: [1/4, 2/4, 3/4, 4/4]
     env:
       APP: ${{ matrix.app }}
     container:
@@ -234,10 +235,62 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - run: pnpm test:integration
+      - run: pnpm test:integration --shard=${{ matrix.shard }} --reporter=blob
 
+      # job-index because an artifact name can't contain the shard's "/".
       - uses: actions/upload-artifact@v7
         if: failure()
+        with:
+          name: blob-report-${{ matrix.app }}-${{ strategy.job-index }}
+          path: packages/specs/blob-report/
+          retention-days: 1
+
+  # Merges the failed shards' reports into one per app. A single job publishes
+  # it, so shards don't overwrite each other's report on gh-pages.
+  integration-report:
+    name: integration-report (${{ matrix.app }})
+    if: always() && needs.integration-app.result == 'failure'
+    needs: [apps, integration-app]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      # Each app pushes to gh-pages, so they take turns.
+      max-parallel: 1
+      matrix:
+        app: ${{ fromJSON(needs.apps.outputs.all) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: blob-report-${{ matrix.app }}-*
+          path: packages/specs/blob-report
+          merge-multiple: true
+
+      # Nothing to merge if this app passed, or failed before its tests ran.
+      - id: blobs
+        run: echo "found=${{ hashFiles('packages/specs/blob-report/*.zip') != '' }}" >> "$GITHUB_OUTPUT"
+
+      - uses: pnpm/action-setup@v6
+        if: steps.blobs.outputs.found == 'true'
+
+      - uses: actions/setup-node@v7
+        if: steps.blobs.outputs.found == 'true'
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+        if: steps.blobs.outputs.found == 'true'
+
+      - name: Merge the shards' reports
+        if: steps.blobs.outputs.found == 'true'
+        run: pnpm --filter @shorpin/specs exec playwright merge-reports --reporter=html blob-report
+
+      - uses: actions/upload-artifact@v7
+        if: steps.blobs.outputs.found == 'true'
         with:
           name: playwright-report-${{ matrix.app }}
           path: packages/specs/playwright-report/
@@ -246,7 +299,7 @@ jobs:
       # Into reports/<app>/ only, keeping the other apps' reports and the
       # benchmark dashboard (/bench/) on gh-pages.
       - name: Deploy report to GitHub Pages
-        if: failure()
+        if: steps.blobs.outputs.found == 'true'
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -255,7 +308,7 @@ jobs:
           keep_files: true
 
       - name: Link to report
-        if: failure()
+        if: steps.blobs.outputs.found == 'true'
         run: echo "### [View Playwright Report (${{ matrix.app }})](https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/reports/${{ matrix.app }}/)" >> $GITHUB_STEP_SUMMARY
 
   e2e-supabase-app:
@@ -339,9 +392,9 @@ jobs:
           retention-days: 7
 
   # Branch protection requires `integration` and `e2e-supabase` by name. A
-  # matrix job reports one check per app instead, so these gates report the
-  # whole matrix under the required names and adding an app needs no
-  # settings change.
+  # matrix job reports one check per app (and per shard) instead, so these
+  # gates report the whole matrix under the required names, and adding an app
+  # or a shard needs no settings change.
   integration:
     if: always() && github.event_name == 'pull_request'
     needs: integration-app

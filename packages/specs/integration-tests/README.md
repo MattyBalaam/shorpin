@@ -138,9 +138,15 @@ The per-route offline CRUD specs (list.spec.ts's and home.spec.ts's own offline 
 
 ## CI
 
-On CI (GitHub Actions), the `integration` job runs inside the official Playwright container (`mcr.microsoft.com/playwright`). On failure it:
+On CI (GitHub Actions), the suite runs inside the official Playwright container (`mcr.microsoft.com/playwright`), split into four shards per app that run at the same time (`integration (<app>, 1/4)` and so on). The required `integration` check passes only when every shard does.
 
-1. Uploads the HTML report as a `playwright-report` artifact (retained 7 days).
+Playwright gives each shard the same number of tests, not the same amount of work, so shards finish at different times. Each one also spends about a minute on setup and building the app, which is why adding more shards saves little. To change the count, edit the `shard` list in [ci.yml](../../../.github/workflows/ci.yml).
+
+To reproduce one shard locally, run `CI=1 pnpm test:integration --shard=3/4`. `CI=1` leaves out the visual projects, which would change the split.
+
+When a shard fails, the `integration-report` job merges the failed shards' reports into one. Shards that passed aren't in it. The job then:
+
+1. Uploads the HTML report as a `playwright-report-<app>` artifact (retained 7 days).
 2. Deploys the report to GitHub Pages (`reports/<app>/` on the `gh-pages` branch) and prints a link to the job summary.
 
-The job requires `permissions: contents: write` (to push to `gh-pages`). GitHub Pages must be configured to deploy from the `gh-pages` branch in repository Settings → Pages.
+`integration-report` requires `permissions: contents: write` (to push to `gh-pages`). GitHub Pages must be configured to deploy from the `gh-pages` branch in repository Settings → Pages.
