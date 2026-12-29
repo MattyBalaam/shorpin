@@ -42,6 +42,23 @@ These secrets are not baked into the image and must be set in Coolify's **Enviro
    - Name: `COOLIFY_WEBHOOK_URL`
    - Value: the webhook URL from above
 
+### 5. Turn on sticky sessions
+
+During a rollout the old and new containers can both be serving. Without sticky sessions, a browser can get a page from the new build and then ask the old container for that page's scripts, which it doesn't have.
+
+1. In Coolify → your app → **Container Labels**, find the app's Traefik service name: the `<service>` in the existing `traefik.http.services.<service>.loadbalancer.server.port` label
+2. Add these labels for that service:
+   ```
+   traefik.http.services.<service>.loadbalancer.sticky.cookie=true
+   traefik.http.services.<service>.loadbalancer.sticky.cookie.secure=true
+   traefik.http.services.<service>.loadbalancer.sticky.cookie.httponly=true
+   ```
+3. **Stop the app, then deploy it.** Don't use a normal rolling deploy for this change. Traefik drops a service altogether when two running containers define it differently, so the site would be down for as long as the old and new containers overlap. The same applies to any later change to these labels.
+4. Check that the response sets a cookie. This should print a `set-cookie` line:
+   ```sh
+   curl -sS -D - -o /dev/null https://shorpin.matthewbalaam.co.uk/login | grep -i set-cookie
+   ```
+
 ## How deployments work after setup
 
 ```
@@ -50,4 +67,5 @@ git push main
   → on success: builds Docker image, pushes to ghcr.io/mattybalaam/shorpin:latest
   → calls COOLIFY_WEBHOOK_URL
   → Coolify pulls the new image and redeploys
+  → the smoke test waits for the new commit, then opens /login in a browser
 ```

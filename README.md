@@ -523,14 +523,14 @@ plain HTTP plus `X-Forwarded-Proto: https` / `X-Forwarded-Host`.
 Each push to `main` deploys every app in [deploy/apps.json](deploy/apps.json)
 marked `deploy: true`. For each one it builds the root `Dockerfile` with
 `APP=<app>`, pushes the app's `image` as `:latest`, triggers the Coolify
-webhook in the secret its `coolifyWebhookSecret` names, and waits for
-`https://<host>/version` to report the commit ([ci.yml](.github/workflows/ci.yml)
-`deploy`). React Router keeps `ghcr.io/mattybalaam/shorpin` and
-`COOLIFY_WEBHOOK_URL`, so its Coolify app needs no change. Each app's deploys
-run one at a time (`concurrency: production-<app>`): they share the `:latest`
-tag and the Coolify app, so two merges close together raced and production
-could end up on the earlier commit. A merge landing while one deploy runs and
-another waits replaces the waiting one, so `main`'s latest commit still ships.
+webhook in the secret its `coolifyWebhookSecret` names, and smoke tests the
+result ([ci.yml](.github/workflows/ci.yml) `deploy`, below). React Router keeps
+`ghcr.io/mattybalaam/shorpin` and `COOLIFY_WEBHOOK_URL`, so its Coolify app
+needs no change. Each app's deploys run one at a time (`concurrency:
+production-<app>`): they share the `:latest` tag and the Coolify app, so two
+merges close together raced and production could end up on the earlier commit. A
+merge landing while one deploy runs and another waits replaces the waiting one,
+so `main`'s latest commit still ships.
 
 Jobs that run once per app (prod `deploy` and the preview jobs) have a matrix
 of app names only, and read each app's settings from a `config` output keyed by
@@ -540,6 +540,18 @@ evaluates a `name:` template, so a custom name showed as
 `deploy (${{ matrix.app.name }})`. With no custom name it shows as plain
 `deploy`. A matrix of whole app objects without a `name:` would list every
 field in the job name.
+
+**Smoke test.** During a rollout Coolify can have the old and new containers
+serving at once. A page from the new build then asks the old container for
+scripts it doesn't have and gets an HTML 404. So the job waits for
+`https://<host>/version` to report the commit 20 times in a row, not once,
+then checks that a login POST passes the origin check, and opens `/login` in
+Chromium ([packages/specs/deploy](packages/specs/deploy)). That fails on an
+uncaught error, on a script that's missing or isn't JavaScript, or if the page
+doesn't hydrate. Run it against any deployment with
+`APP_URL=https://<host> pnpm test:deploy`. It reports a bad deploy; it doesn't
+protect visitors during the rollout. Sticky sessions do
+([docs/coolify-setup.md](docs/coolify-setup.md)).
 
 **Adding an app's deployment:**
 
