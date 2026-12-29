@@ -14,6 +14,8 @@ import { type ListItemRef, rebaseListItems } from "~/lib/offline-merge";
  *
  * `new`, the single value the add input uses, is cleared: the additions
  * already carry it, and whatever is being typed there now isn't an add.
+ *
+ * `seen` becomes the fresh rows, since that's what the edits are now based on.
  */
 export function rebaseSubmission(
   formData: FormData,
@@ -34,6 +36,7 @@ export function rebaseSubmission(
     formData.append(`items[${index}].value`, value);
   });
   formData.set("new", "");
+  formData.set("seen", JSON.stringify(edits.fresh));
   desired
     .filter(({ id }) => !baselineIds.has(id))
     .forEach(({ id, value }, index) => {
