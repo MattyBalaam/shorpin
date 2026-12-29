@@ -1263,6 +1263,39 @@ test("item added by collaborator appears as unread for owner on home page", asyn
   }
 });
 
+// The rows below a deleted one move up. That's not news to anyone else.
+test("deleting an item leaves the rest read for other members", async ({ browser, ctx }) => {
+  const ownerContext = await browser.newContext({ baseURL });
+  const collabContext = await browser.newContext({ baseURL });
+  try {
+    const ownerPage = await ownerContext.newPage();
+    const collabPage = await collabContext.newPage();
+    await login(ownerPage, ctx.ownerEmail);
+    await login(collabPage, ctx.collabEmail);
+
+    await openList(collabPage, "shopping");
+    await collabPage.goto("/");
+    const shoppingRow = collabPage
+      .locator("li")
+      .filter({ has: collabPage.getByRole("link", { name: "Shopping", exact: true }) });
+    await expect(shoppingRow).toBeVisible();
+    await expect(shoppingRow.getByText(/unread/)).not.toBeVisible();
+
+    await openList(ownerPage, "shopping");
+    const deleted = ownerPage.waitForResponse(isPost(shoppingData));
+    await ownerPage.getByRole("button", { name: "Delete Milk" }).click();
+    await deleted;
+
+    // The total shows the server's answer has replaced home's saved copy.
+    await collabPage.reload();
+    await expect(shoppingRow).toContainText("29");
+    await expect(shoppingRow.getByText(/unread/)).not.toBeVisible();
+  } finally {
+    await ownerContext.close();
+    await collabContext.close();
+  }
+});
+
 test("new item is marked in the list since last opening", async ({ browser, ctx }) => {
   const ownerContext = await browser.newContext({ baseURL });
   const collabContext = await browser.newContext({ baseURL });

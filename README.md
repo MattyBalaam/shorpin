@@ -25,7 +25,7 @@ apps/react-router/     React Router SSR: production, documented in the rest of t
 packages/specs/        Playwright suites (integration-tests/, e2e/), run against any app
   apps/<app>.ts        each app's adapter: how to serve it, its wire format, its parity gaps
 packages/mocks/        MSW mock of the Supabase API: dev loops, preview builds, specs
-packages/database/     types generated from the shared schema
+packages/database/     types generated from the shared schema, and tests of its SQL
 supabase/              the shared schema's migrations
 deploy/apps.json       each app's subdomain, image, Coolify webhook and preview settings
 ```
@@ -203,6 +203,7 @@ Instead:
 
 - **Add** is signalled purely by a non-empty `new` field on an ordinary submit. The server (`mutate_list` RPC, and its mock in `packages/mocks/api/rest/v1/list_items.ts`) inserts whenever that field is present — no intent needed.
 - **Delete** is explicit: the delete path sends the removed row's id in `deletedIds`, and `mutate_list` deletes only those ids (migration `20261111000000`). The client still submits the full `items[]` array on every request (edits and reorders rely on it), but an active row missing from it is kept and moved after the submitted rows, because it's one this page hasn't seen yet, typically added on another device. Deletion used to be inferred from what `items[]` left out, so any submit from a stale page (a backgrounded tab that missed broadcasts) deleted every item it hadn't seen.
+- **Only new text makes an item unread.** `mutate_list` changes an item's `updated_at` when its value changes, not when it moves. A move isn't news, and a delete moves every row below it. Any item change does update `lists.updated_at`, which is how home knows its saved copy is stale (`updatedKey`).
 - **Compatibility with older pages:** every submission carries a hidden `explicitDeletes` field, and the server action (`toRpcPayload` in [list.server.ts](apps/react-router/app/routes/list/list.server.ts)) only passes `deletedIds` to `mutate_list` when it's present. A submission without it comes from a page loaded before this change, and the payload's lack of a `deletedIds` key makes `mutate_list` fall back to inferring that page's deletions, so they still work until it reloads. Either the migration or the app can deploy first: the previous function ignores `deletedIds`. Once old pages are gone, the fallback can be removed.
 - Conform itself is still used for schema validation and its **built-in** array intents (`intent.update`/`intent.remove`, used by `reorderViaConform`/`removeViaConform` in [reorder-strategies.ts](apps/react-router/app/components/reorderable/reorder-strategies.ts)) — only the custom named-intent layer was removed.
 
@@ -377,6 +378,8 @@ No script configured. Generate types manually with:
 ```bash
 pnpx supabase gen types typescript --local > packages/database/database.types.ts
 ```
+
+**Testing the SQL:** the mock imitates `mutate_list` rather than running it, so it can hide a bug in the real one. `packages/database` runs every migration in an in-process Postgres (PGlite, with a stub for the parts of Supabase's `auth` schema they use) and tests the functions there, as signed-in users with row-level security on. `pnpm test:unit` includes them.
 
 **Schema:**
 

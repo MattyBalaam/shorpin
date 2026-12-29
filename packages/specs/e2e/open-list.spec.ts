@@ -177,6 +177,22 @@ test("a shared list opens from its saved copy without losing anyone's changes", 
     }
   });
 
+  // Home keeps its saved copy unless lists.updated_at has changed, which only
+  // the real mutate_list can get wrong.
+  await test.step("home shows a later change, not just its saved copy", async () => {
+    await ownerPage.getByRole("link", { name: "Back to index" }).click();
+    await ownerPage.reload();
+    await expect(ownerLink).toBeVisible();
+    await expect(ownerPage.getByText(/unread/)).not.toBeVisible();
+
+    await collabPage.getByLabel("New item").fill("Tea");
+    await collabPage.getByRole("button", { name: "Add" }).click();
+    await expect.poll(() => storedItems(listId)).toContain("Tea");
+
+    await ownerPage.reload();
+    await expect(ownerPage.getByText("1 unread")).toBeVisible();
+  });
+
   await ownerPage.close();
   await collabPage.close();
 });
