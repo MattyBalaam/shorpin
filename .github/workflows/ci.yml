@@ -526,6 +526,19 @@ jobs:
             VITE_PR_NUMBER=${{ env.VITE_PR_NUMBER }}
             VITE_BRANCH=${{ github.ref_name }}
 
+      # The browser for the smoke test below. Before the deploy, so a failed
+      # install can't leave production deployed but unchecked.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile --filter "@shorpin/specs..."
+
+      - run: pnpm --filter @shorpin/specs exec playwright install --with-deps --only-shell chromium
+
       - name: Trigger Coolify deploy
         run: |
           curl -X POST "${{ secrets[fromJSON(needs.apps.outputs.config)[matrix.app].coolifyWebhookSecret] }}" \
@@ -537,13 +550,27 @@ jobs:
         # Coolify runs on an HDD-only NAS, where pulling the image and
         # restarting takes several minutes, so wait up to 10 for the new
         # commit to go live.
+        #
+        # The old container can still be serving when the new one first
+        # answers, with requests shared between them, so one match isn't
+        # enough. curl keeps no cookies, so sticky sessions don't pin it to
+        # one container.
         run: |
-          for i in $(seq 1 120); do
-            deployed=$(curl -fsS "$APP_URL/version" | jq -r .hash)
-            [ "$deployed" = "${{ github.sha }}" ] && break
-            sleep 5
+          needed=20
+          streak=0
+          deadline=$((SECONDS + 600))
+          while [ "$streak" -lt "$needed" ] && [ "$SECONDS" -lt "$deadline" ]; do
+            deployed=$(curl -fsS --max-time 10 "$APP_URL/version" | jq -r .hash) || deployed=""
+            if [ "$deployed" = "$GITHUB_SHA" ]; then
+              streak=$((streak + 1))
+              sleep 1
+            else
+              [ "$streak" -gt 0 ] && echo "Got ${deployed:-no answer} after $streak on the new commit"
+              streak=0
+              sleep 5
+            fi
           done
-          [ "$deployed" = "${{ github.sha }}" ] || { echo "::error::still on $deployed, expected ${{ github.sha }}"; exit 1; }
+          [ "$streak" -ge "$needed" ] || { echo "::error::$APP_URL didn't settle on $GITHUB_SHA, last answer: ${deployed:-none}"; exit 1; }
 
           status=$(curl -s -o /tmp/body.txt -w '%{http_code}' -X POST "$APP_URL/login" \
             -H "Origin: $APP_URL" \
@@ -554,3 +581,14 @@ jobs:
             echo "::error::action-origin check is rejecting real requests (proxy/Origin misconfig)"
             exit 1
           fi
+
+      - name: Smoke test in a browser
+        run: pnpm test:deploy
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: smoke-test-${{ matrix.app }}
+          path: packages/specs/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
