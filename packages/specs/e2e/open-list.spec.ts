@@ -181,6 +181,7 @@ test("a shared list opens from its saved copy without losing anyone's changes", 
   // the real mutate_list can get wrong.
   await test.step("home shows a later change, not just its saved copy", async () => {
     await ownerPage.getByRole("link", { name: "Back to index" }).click();
+    await expect(ownerLink).toBeVisible();
     await ownerPage.reload();
     await expect(ownerLink).toBeVisible();
     await expect(ownerPage.getByText(/unread/)).not.toBeVisible();

@@ -24,6 +24,11 @@ export const reactRouter: AppAdapter = {
 
   requests: {
     list: (slug) => data(`/lists/${slug}`),
+    // Like homeReplay below, a raw fetch() to the route's own path.
+    listReplay:
+      (slug) =>
+      ({ pathname }) =>
+        pathname === `/lists/${slug}`,
     listStyle: (slug) => data(`/lists/${slug}/style`),
     // The root route's actions: home's own fetchers post to `/_.data`.
     home: data("/_"),
