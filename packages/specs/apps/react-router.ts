@@ -50,11 +50,5 @@ export const reactRouter: AppAdapter = {
   offlineQueue: { database: "shorpin-offline", store: "mutation-queue" },
   offlineLists: { database: "shorpin-offline", store: "list-snapshots" },
 
-  parityGaps: [
-    {
-      title: "without JavaScript, Add and Enter still add items",
-      reason:
-        "The list route hydrates its clientLoader (offline cache), so the server renders only HydrateFallback's skeleton: no form until JS runs.",
-    },
-  ],
+  parityGaps: [],
 };

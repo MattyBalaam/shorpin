@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "./fixtures";
-import { app, login, waitForPreloadedLists } from "./helpers";
+import { app, isGet, login, queuedMutationCount, waitForPreloadedLists } from "./helpers";
 
 // SW-shaped assertions live here, separate from the per-route offline CRUD
 // specs (list.spec.ts, home.spec.ts): this file needs a different lifecycle
@@ -72,6 +72,37 @@ test("hard reload while offline shows the last-cached page, not the generic offl
 
   await expect(page.getByRole("heading", { name: "You're offline" })).toHaveCount(0);
   await expect(page.getByLabel("Edit Milk")).toBeVisible();
+});
+
+// The cached page can be older than the list's saved copy. Editing its rows
+// would tell the server to delete whatever was added since.
+test("an edit after an offline reload keeps items saved since the page was cached", async ({
+  page,
+  context,
+  ctx,
+}) => {
+  await login(page, ctx.ownerEmail);
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => {}));
+  await page.goto("/lists/shopping");
+  await expect(page.getByLabel("Edit Milk")).toBeVisible();
+
+  const reloaded = page.waitForResponse(isGet(app.requests.list("shopping")));
+  await page.getByLabel("New item").fill("Jam");
+  await page.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByLabel("Edit Jam")).toBeVisible();
+  await (await reloaded).finished();
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByLabel("Edit Jam")).toBeVisible();
+  await page.getByRole("button", { name: "Delete Bread" }).click();
+  await expect.poll(() => queuedMutationCount(page)).toBe(1);
+
+  await context.setOffline(false);
+  await expect.poll(() => queuedMutationCount(page)).toBe(0);
+  await page.goto("/lists/shopping");
+  await expect(page.getByLabel("Edit Jam")).toBeVisible();
+  await expect(page.getByLabel("Edit Bread")).toHaveCount(0);
 });
 
 test("an offline edit still queues successfully even when Background Sync is unavailable", async ({

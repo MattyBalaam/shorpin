@@ -67,6 +67,14 @@ async function handleRequest(
     <ServerRouter context={routerContext} url={request.url} />,
     {
       signal: AbortSignal.timeout(streamTimeout + 1000),
+      // React sends a Suspense boundary that has already finished rendering
+      // after its fallback ("outlining") once the page passes this many
+      // bytes (12,800 by default), and swaps it in with an inline script. A
+      // long list passes that, so root's <Suspense> around <main> went out
+      // as its spinner: with JS off the list never showed, and with JS on
+      // `data-hydrated-path` could be set while the spinner was still up.
+      // Boundaries that are really waiting on data still stream.
+      progressiveChunkSize: Number.POSITIVE_INFINITY,
       onError(error: unknown) {
         responseStatusCode = 500;
         if (shellRendered) console.error(error);

@@ -81,6 +81,9 @@ export async function clientLoader({ params, request, serverLoader }: Route.Clie
   }
 }
 
+// Runs on hydration too, to sync the IndexedDB snapshot and flag cached data
+// (`fromCache`). There's no HydrateFallback, so the server renders the list
+// itself, with its form: the page works before hydration, and without JS.
 clientLoader.hydrate = true as const;
 
 /**
@@ -224,31 +227,12 @@ import { Button } from "~/components/button/button";
 import { SUBMIT_ACTION, useIsSubmitting } from "~/components/button/use-is-submitting";
 import { ErrorState } from "~/components/error-state/error-state";
 import * as errorStateStyles from "~/components/error-state/error-state.css";
-import * as itemsStyles from "~/components/items.css";
 import { useIsOnline } from "~/components/online-status/online-status";
 import { ScrollArea } from "~/components/scroll-area/scroll-area";
 import { TagCombobox } from "~/components/tag-combobox/tag-combobox";
 import { Theme } from "~/components/theme/theme";
 import { VisuallyHidden } from "~/components/visually-hidden/visually-hidden";
 import * as styles from "./list.css";
-
-export function HydrateFallback() {
-  return (
-    <ScrollArea>
-      <ul className={itemsStyles.items}>
-        {Array.from({ length: 6 }).map((_, i) => (
-          <li key={i} className={itemsStyles.skeletonItem}>
-            <div className={itemsStyles.skeletonContent}>
-              <div className={itemsStyles.skeletonBar} />
-              <div className={itemsStyles.skeletonBar} />
-              <div className={itemsStyles.skeletonBar} />
-            </div>
-          </li>
-        ))}
-      </ul>
-    </ScrollArea>
-  );
-}
 
 export const handle = {
   breadcrumb: breadcrumb<Route.ComponentProps["loaderData"]>({
@@ -263,6 +247,8 @@ export const meta: Route.MetaFunction = ({ loaderData }) => {
 
 export default function listNew({ actionData, loaderData, params }: Route.ComponentProps) {
   const defaultValue = loaderData.defaultValue;
+  // Set by clientLoader, so not there while hydrating the server's own data.
+  const fromCache = "fromCache" in loaderData && loaderData.fromCache;
   const lastResult = actionData?.lastResult;
   const slug = params.list;
 
@@ -405,13 +391,13 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
 
   useEffect(
     function endOpening() {
-      if (!loaderData.fromCache) finishOpening(slug);
+      if (!fromCache) finishOpening(slug);
       if (refreshOnceOpened.current && !isAwaitingServer(slug)) {
         refreshOnceOpened.current = false;
         refresh();
       }
     },
-    [loaderData, slug],
+    [loaderData, fromCache, slug],
   );
 
   useEffect(function refreshOnResume() {
@@ -602,8 +588,11 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
   // isOnline/actionData/fields without making the effect reactive to them —
   // the only signal that should re-run it is the items themselves changing.
   const applyServerItems = useEffectEvent(() => {
-    // Don't overwrite local changes when offline
-    if (!isOnline) {
+    // Don't overwrite local changes when offline. The saved copy is let
+    // through: offline, only opening a list loads it. After a reload the
+    // service worker's page comes first and can be older, and an edit made to
+    // its rows would delete everything added since.
+    if (!isOnline && !fromCache) {
       return;
     }
 
