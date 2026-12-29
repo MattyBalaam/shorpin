@@ -1,6 +1,13 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
-import { app, holdRequests, isGet, login, waitForPreloadedLists } from "./helpers";
+import {
+  app,
+  holdRequests,
+  isGet,
+  login,
+  queuedMutationCount,
+  waitForPreloadedLists,
+} from "./helpers";
 
 // Opening a list, or going back home from one, shows its saved copy while the
 // server's is on its way.
@@ -160,6 +167,37 @@ test("edits made before the server answers keep another member's changes", async
     await collabContext.close();
   }
 });
+
+// Queued edits decide for themselves what's an add, apart from the server
+// (see the same test in list.spec.ts for edits sent directly).
+for (const when of ["before the server answers", "offline"] as const) {
+  test(`text left in the add box isn't added by a delete made ${when}`, async ({ page, ctx }) => {
+    await loginWithSavedLists(page, ctx.ownerEmail, 2);
+    const release = when === "offline" ? undefined : await holdList(page);
+    await page.getByRole("link", { name: "Shopping" }).click();
+    await expect(page.getByLabel("Edit Bread")).toBeVisible();
+    if (when === "offline") await page.context().setOffline(true);
+
+    await page.getByLabel("New item").fill("Not added yet");
+    await page.getByRole("button", { name: "Delete Bread" }).click();
+    await expect(page.getByLabel("Edit Bread")).toHaveCount(0);
+    await expect.poll(() => queuedMutationCount(page)).toBe(1);
+
+    if (release) release();
+    else await page.context().setOffline(false);
+    await expect.poll(() => queuedMutationCount(page)).toBe(0);
+
+    // Still there to add on purpose, except that syncing after a
+    // reconnection empties the box.
+    if (when !== "offline") {
+      await expect(page.getByLabel("New item")).toHaveValue("Not added yet");
+    }
+    await page.goto("/lists/shopping");
+    await expect(page.getByLabel("Edit Milk")).toBeVisible();
+    await expect(page.getByLabel("Edit Bread")).toHaveCount(0);
+    await expect(page.getByLabel("Edit Not added yet")).toHaveCount(0);
+  });
+}
 
 test("edits made while the first ones are being sent keep another member's changes", async ({
   browser,

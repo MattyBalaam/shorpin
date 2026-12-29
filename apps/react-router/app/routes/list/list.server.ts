@@ -9,7 +9,7 @@ import { supabaseContext } from "~/lib/supabase.middleware";
 import { requireUser } from "~/lib/supabase.server";
 import type { Route } from "./+types/list";
 import { changesSince } from "./changes-since";
-import { type Items, sortData, zItems, zList } from "./data";
+import { addsNewItem, type Items, sortData, zItems, zList } from "./data";
 
 const zMutateListRpcResult = v.union([
   v.object({
@@ -215,9 +215,14 @@ export async function action({ request, params: { list }, context }: Route.Actio
   const supabase = context.get(supabaseContext);
   await requireUser(supabase);
 
+  // mutate_list adds any non-empty `new`, so drop it unless this submission
+  // is an add (see addsNewItem). It still goes back in targetValue below, so
+  // text typed but not added stays in the box.
+  const toAdd = addsNewItem(formData) && Boolean(result.output.new);
+
   const { data: rpcData, error: rpcError } = await supabase.rpc("mutate_list", {
     p_list_slug: list,
-    p_payload: toRpcPayload(result.output),
+    p_payload: toRpcPayload(toAdd ? result.output : { ...result.output, new: undefined }),
     p_mutated_at: updatedAt,
   });
 
@@ -264,8 +269,6 @@ export async function action({ request, params: { list }, context }: Route.Actio
     );
   }
 
-  const toAdd = Boolean(result.output.new);
-
   const items = sortData(rpcResult.output.items.filter(({ state }) => state === "active")).map(
     ({ id, value }) => ({ id, value }),
   );
@@ -279,7 +282,7 @@ export async function action({ request, params: { list }, context }: Route.Actio
     // The rows the form now holds (see `seen` in list.tsx).
     items,
     lastResult: report(submission, {
-      reset: toAdd && Boolean(result.output.new),
+      reset: toAdd,
       targetValue: {
         ...result.output,
         new: toAdd ? "" : (result.output.new ?? ""),
