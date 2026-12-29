@@ -51,6 +51,8 @@ export const handlers = [
         newItems?: string[];
         newItemIds?: string[];
         deletedIds?: string[];
+        editedIds?: string[];
+        reordered?: boolean;
         items?: Array<{ id: string; value: string }>;
         themePrimary?: string;
         themeSecondary?: string;
@@ -84,6 +86,9 @@ export const handlers = [
       return maxOrder + 1;
     };
 
+    // Mirrors mutate_list (migration 20261229000000): without these keys every
+    // submitted value and position counts.
+    const { editedIds, reordered = true } = body.p_payload;
     const submittedIds = new Set<string>();
 
     for (const [index, item] of itemsPayload.entries()) {
@@ -91,12 +96,16 @@ export const handlers = [
 
       const existing = listItems.findFirst((q) => q.where({ id: item.id, list_id: list.id }));
       if (!existing) continue;
-      if (existing.value === item.value && existing.sort_order === index) continue;
+      const isEdited = existing.value !== item.value && (!editedIds || editedIds.includes(item.id));
+      const isMoved = reordered && existing.sort_order !== index;
+      if (!isEdited && !isMoved) continue;
 
       await listItems.update((q) => q.where({ id: item.id }), {
         data(draft) {
+          if (isMoved) draft.sort_order = index;
+          // updated_at is what makes an item unread, so a move leaves it.
+          if (!isEdited) return;
           draft.value = item.value;
-          draft.sort_order = index;
           draft.updated_at = updatedAt;
         },
       });
@@ -114,7 +123,7 @@ export const handlers = [
       const toDelete = new Set(Array.isArray(deletedIds) ? deletedIds : []);
       removedItems = activeItems.filter((item) => toDelete.has(item.id));
 
-      if (submittedIds.size > 0) {
+      if (reordered && submittedIds.size > 0) {
         const unseen = activeItems
           .filter((item) => !submittedIds.has(item.id) && !toDelete.has(item.id))
           .sort((a, b) => a.sort_order - b.sort_order || a.updated_at - b.updated_at);

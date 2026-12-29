@@ -1,6 +1,6 @@
-// Shared between app/routes/home/home.tsx (main thread) and app/sw.ts
-// (service worker) — both replay queued mutations with a raw fetch() rather
-// than going through React Router, so both need the same check.
+// Shared by the code that replays queued mutations with a raw fetch() rather
+// than going through React Router: home-queue.client.ts (in the page and in
+// the service worker) and routes/list/opening.client.ts.
 
 // Where supabaseMiddleware sends a request when the session is stale and
 // can't be refreshed (see app/lib/supabase.middleware.ts). Not every

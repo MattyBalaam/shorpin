@@ -31,16 +31,19 @@ export const handlers = [
       return HttpResponse.json(matching.map((l) => ({ slug: l.slug })));
     }
 
-    // Home's launch redirect: resolve the starred (default) list's slug by id.
+    // A list by id: home's launch redirect (the starred list), and its create
+    // action, which also looks for deleted ones.
     const idParam = url.searchParams.get("id");
     if (idParam?.startsWith("eq.")) {
       const id = idParam.slice(3);
+      const stateParam = url.searchParams.get("state");
       const memberships = listMembers.findMany((q) => q.where({ user_id: user.id }));
       const memberListIds = new Set(memberships.map((m) => m.list_id));
       const matching = lists
-        .findMany((q) => q.where({ id, state: "active" }))
-        .filter((l) => l.user_id === user.id || memberListIds.has(l.id));
-      return HttpResponse.json(matching.map((l) => ({ slug: l.slug })));
+        .findMany((q) => q.where({ id }))
+        .filter((l) => l.user_id === user.id || memberListIds.has(l.id))
+        .filter((l) => !stateParam?.startsWith("eq.") || l.state === stateParam.slice(3));
+      return HttpResponse.json(matching.map((l) => ({ slug: l.slug, state: l.state })));
     }
 
     if (slugParam?.startsWith("eq.")) {
@@ -117,6 +120,7 @@ export const handlers = [
   http.post("*/rest/v1/lists", async ({ request }) => {
     await mockDelay(request);
     const body = (await request.json()) as {
+      id?: string;
       name: string;
       slug: string;
       user_id: string;
@@ -127,6 +131,16 @@ export const handlers = [
       return HttpResponse.json(
         { code: "PGRST000", message: "Simulated DB error" },
         { status: 500 },
+      );
+    }
+
+    if (body.id && lists.findFirst((q) => q.where({ id: body.id }))) {
+      return HttpResponse.json(
+        {
+          code: "23505",
+          message: 'duplicate key value violates unique constraint "lists_pkey"',
+        },
+        { status: 409 },
       );
     }
 
@@ -152,7 +166,7 @@ export const handlers = [
 
     const now = Date.now();
     const list = await lists.create({
-      id: crypto.randomUUID(),
+      id: body.id ?? crypto.randomUUID(),
       name: body.name,
       slug: body.slug,
       sort_order:

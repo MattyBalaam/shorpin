@@ -8,6 +8,7 @@ import { isAppStyle } from "~/lib/app-style";
 import { supabaseContext } from "~/lib/supabase.middleware";
 import { requireUser } from "~/lib/supabase.server";
 import type { Route } from "./+types/list";
+import { changesSince } from "./changes-since";
 import { type Items, sortData, zItems, zList } from "./data";
 
 const zMutateListRpcResult = v.union([
@@ -33,7 +34,7 @@ const zMutateListRpcResult = v.union([
 function toIdempotentAdd({
   newId,
   ...payload
-}: Omit<v.InferOutput<typeof zList>, "explicitDeletes" | "deletedIds">) {
+}: Omit<v.InferOutput<typeof zList>, "explicitDeletes" | "deletedIds" | "seen">) {
   if (!payload.new || !newId || payload.newItems.length !== payload.newItemIds.length) {
     return payload;
   }
@@ -51,14 +52,22 @@ function toIdempotentAdd({
  * mutate_list to delete just those ids and keep rows the client hasn't seen
  * (migration 20261111000000). Without it, mutate_list infers deletions from
  * whatever `items` omits, which an older client's deletes still rely on.
+ *
+ * Likewise `editedIds` and `reordered`, worked out from what the page was
+ * showing (`seen`), limit mutate_list to what it changed (migration
+ * 20261229000000). Without them it writes every row's value and position.
  */
 export function toRpcPayload({
   explicitDeletes,
   deletedIds,
+  seen,
   ...payload
 }: v.InferOutput<typeof zList>) {
-  const idempotent = toIdempotentAdd(payload);
-  return explicitDeletes ? { ...idempotent, deletedIds } : idempotent;
+  return {
+    ...toIdempotentAdd(payload),
+    ...(explicitDeletes && { deletedIds }),
+    ...(seen && changesSince(seen, payload.items)),
+  };
 }
 
 // The user's last view comes embedded, rather than as a second query after
@@ -257,7 +266,9 @@ export async function action({ request, params: { list }, context }: Route.Actio
 
   const toAdd = Boolean(result.output.new);
 
-  const allItems = rpcResult.output.items;
+  const items = sortData(rpcResult.output.items.filter(({ state }) => state === "active")).map(
+    ({ id, value }) => ({ id, value }),
+  );
 
   // Broadcast change to other clients (fire-and-forget)
   const clientId = formData.get("clientId");
@@ -265,15 +276,14 @@ export async function action({ request, params: { list }, context }: Route.Actio
   void channel.httpSend("changed", { clientId }).finally(() => supabase.removeChannel(channel));
 
   return {
+    // The rows the form now holds (see `seen` in list.tsx).
+    items,
     lastResult: report(submission, {
       reset: toAdd && Boolean(result.output.new),
       targetValue: {
         ...result.output,
         new: toAdd ? "" : (result.output.new ?? ""),
-        items: sortData(allItems.filter(({ state }) => state === "active")).map((item) => ({
-          id: item.id,
-          value: item.value,
-        })),
+        items,
       },
     }),
   };

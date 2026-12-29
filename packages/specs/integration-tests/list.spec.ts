@@ -1172,6 +1172,96 @@ test("a delete from a stale list deletes only that item", async ({ browser, ctx 
   });
 });
 
+/** Edits an item through its dialog, and waits for the save. */
+async function editItem(page: Page, item: string, value: string) {
+  await page.getByRole("button", { name: `Edit ${item}`, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit item" });
+  await dialog.getByLabel("Item").fill(value);
+  const saved = page.waitForResponse(isPost(shoppingData));
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await saved;
+}
+
+// Every save sends every row, so mutate_list used to put back text and
+// positions that others had changed since the page loaded.
+test("saves from a stale list keep another member's edit", async ({ browser, ctx }) => {
+  await withStaleOwnerList(browser, ctx, async ({ ownerPage, collabPage }) => {
+    await editItem(collabPage, "Milk", "Oat milk");
+
+    await ownerPage.getByLabel("New item").fill("Bread rolls");
+    await ownerPage.getByRole("button", { name: "Add" }).click();
+    await expect(ownerPage.getByLabel("Edit Bread rolls").first()).toBeVisible();
+    // The save's answer brings the owner's list up to date.
+    await expect(ownerPage.getByLabel("Edit Oat milk")).toBeVisible();
+
+    // Later saves are based on that answer.
+    await ownerPage.getByLabel("New item").fill("Jam");
+    await ownerPage.getByRole("button", { name: "Add" }).click();
+    await expect(ownerPage.getByLabel("Edit Jam").first()).toBeVisible();
+    const deleted = ownerPage.waitForResponse(isPost(shoppingData));
+    await ownerPage.getByRole("button", { name: "Delete Eggs" }).click();
+    await deleted;
+
+    await openList(collabPage, "shopping");
+    for (const item of ["Oat milk", "Margarine", "Bread rolls", "Jam"]) {
+      await expect(collabPage.getByLabel(`Edit ${item}`, { exact: true })).toHaveCount(1);
+    }
+    for (const item of ["Milk", "Eggs"]) {
+      await expect(collabPage.getByLabel(`Edit ${item}`, { exact: true })).toHaveCount(0);
+    }
+  });
+});
+
+test("an edit from a stale list keeps another member's edit to a different item", async ({
+  browser,
+  ctx,
+}) => {
+  await withStaleOwnerList(browser, ctx, async ({ ownerPage, collabPage }) => {
+    await editItem(collabPage, "Milk", "Oat milk");
+    await editItem(ownerPage, "Bread", "Rye bread");
+
+    await openList(collabPage, "shopping");
+    await expect(collabPage.getByLabel("Edit Rye bread")).toBeVisible();
+    await expect(collabPage.getByLabel("Edit Oat milk")).toBeVisible();
+  });
+});
+
+test("an add from a stale list keeps another member's order", async ({ browser, ctx }) => {
+  await withStaleOwnerList(browser, ctx, async ({ ownerPage, collabPage }) => {
+    const editLabels = () =>
+      collabPage
+        .getByRole("button", { name: /^Edit / })
+        .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
+
+    const grouped = collabPage.waitForResponse(isPost(shoppingData));
+    await collabPage.getByRole("button", { name: "Group" }).click();
+    await grouped;
+    const order = await editLabels();
+    expect(order.at(-1)).toBe("Edit Toilet roll");
+
+    await ownerPage.getByLabel("New item").fill("Bread rolls");
+    await ownerPage.getByRole("button", { name: "Add" }).click();
+    await expect(ownerPage.getByLabel("Edit Bread rolls").first()).toBeVisible();
+
+    await openList(collabPage, "shopping");
+    await expect.poll(editLabels).toEqual([...order, "Edit Bread rolls"]);
+  });
+});
+
+// A page from an older build doesn't send what it was showing, so the server
+// can't tell what it changed and writes every row, as it always did.
+test("a submission without what the page was showing still saves", async ({ page, ctx }) => {
+  await login(page, ctx.ownerEmail);
+  await openList(page, "shopping");
+  await page.locator('input[name="seen"]').evaluate((input) => input.remove());
+
+  await editItem(page, "Milk", "Oat milk");
+
+  await openList(page, "shopping");
+  await expect(page.getByLabel("Edit Oat milk")).toBeVisible();
+  await expect(page.getByLabel("Edit Bread")).toBeVisible();
+});
+
 // A page from an older build has no explicitDeletes field, so the server
 // still infers its deletions from what items[] leaves out.
 test("a submission without explicitDeletes still deletes what it leaves out", async ({
@@ -1257,6 +1347,39 @@ test("item added by collaborator appears as unread for owner on home page", asyn
     // Owner refreshes home — the new item's updated_at is after owner's viewed_at
     await ownerPage.reload();
     await expect(ownerPage.getByText("1 unread")).toBeVisible();
+  } finally {
+    await ownerContext.close();
+    await collabContext.close();
+  }
+});
+
+// The rows below a deleted one move up. That's not news to anyone else.
+test("deleting an item leaves the rest read for other members", async ({ browser, ctx }) => {
+  const ownerContext = await browser.newContext({ baseURL });
+  const collabContext = await browser.newContext({ baseURL });
+  try {
+    const ownerPage = await ownerContext.newPage();
+    const collabPage = await collabContext.newPage();
+    await login(ownerPage, ctx.ownerEmail);
+    await login(collabPage, ctx.collabEmail);
+
+    await openList(collabPage, "shopping");
+    await collabPage.goto("/");
+    const shoppingRow = collabPage
+      .locator("li")
+      .filter({ has: collabPage.getByRole("link", { name: "Shopping", exact: true }) });
+    await expect(shoppingRow).toBeVisible();
+    await expect(shoppingRow.getByText(/unread/)).not.toBeVisible();
+
+    await openList(ownerPage, "shopping");
+    const deleted = ownerPage.waitForResponse(isPost(shoppingData));
+    await ownerPage.getByRole("button", { name: "Delete Milk" }).click();
+    await deleted;
+
+    // The total shows the server's answer has replaced home's saved copy.
+    await collabPage.reload();
+    await expect(shoppingRow).toContainText("29");
+    await expect(shoppingRow.getByText(/unread/)).not.toBeVisible();
   } finally {
     await ownerContext.close();
     await collabContext.close();

@@ -12,4 +12,5 @@ catalog:
   "msw": "3.0.11"
   "typescript": "7.0.2"
   "valibot": "1.6.0"
+  "vitest": "5.1.2"
   "ws": "8.23.3"

@@ -184,7 +184,7 @@ export async function action({ request, context }: Route.ActionArgs) {
     return report(submission);
   }
 
-  const listName = result.output["new-list"];
+  const { "new-list": listName, newListId } = result.output;
   const baseSlug = slugify(listName);
 
   const supabase = context.get(supabaseContext);
@@ -219,8 +219,12 @@ export async function action({ request, context }: Route.ActionArgs) {
 
   let slug = resolveSlug(baseSlug, matches?.map((m: { slug: string }) => m.slug) ?? []);
 
+  const redirectToCreated = (list: string) =>
+    redirectWithSuccess(href("/lists/:list", { list }), `List "${listName}" created successfully!`);
+
   const insertList = (candidate: string) =>
     supabase.from("lists").insert({
+      id: newListId,
       name: listName,
       slug: candidate,
       user_id: user.id,
@@ -228,6 +232,19 @@ export async function action({ request, context }: Route.ActionArgs) {
     });
 
   let { error } = await insertList(slug);
+
+  // The id is taken if an earlier copy of this request already got through.
+  if (error?.code === UNIQUE_VIOLATION && newListId) {
+    const { data: created } = await supabase
+      .from("lists")
+      .select("slug, state")
+      .eq("id", newListId)
+      .maybeSingle();
+
+    // Deleted again since: it shouldn't come back.
+    if (created?.state === "deleted") return redirect(href("/"));
+    if (created) return redirectToCreated(created.slug);
+  }
 
   // RLS hides other users' lists from the lookup above, so the slug can still
   // collide. Fall back to a random suffix rather than probing sequentially.
@@ -246,8 +263,5 @@ export async function action({ request, context }: Route.ActionArgs) {
     );
   }
 
-  return redirectWithSuccess(
-    href("/lists/:list", { list: slug }),
-    `List "${listName}" created successfully!`,
-  );
+  return redirectToCreated(slug);
 }

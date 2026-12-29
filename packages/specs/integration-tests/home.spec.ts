@@ -164,6 +164,103 @@ test("a list created offline stays pending if the server fails to create it", as
   await expect(page.getByText("__fail__ (pending", { exact: false })).toBeVisible();
 });
 
+test("a list created offline is created once with home open in two tabs", async ({
+  page,
+  ctx,
+  context,
+}) => {
+  await login(page, ctx.ownerEmail);
+  const otherTab = await context.newPage();
+  await otherTab.goto("/");
+  await expect(otherTab.locator('html[data-hydrated-path="/"]')).toBeAttached();
+  await expectHomeLoaded(otherTab);
+
+  await context.setOffline(true);
+  await expect(otherTab.getByText("Offline", { exact: true })).toBeVisible();
+  await page.getByLabel("New list").fill("Camping");
+  await page.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByText("Camping (pending", { exact: false })).toBeVisible({
+    timeout: 10000,
+  });
+
+  // Both tabs send the same queue. Each shows the list once it's done.
+  await context.setOffline(false);
+  for (const tab of [page, otherTab]) {
+    await expect(tab.getByRole("link", { name: "Camping" }).first()).toBeVisible({
+      timeout: 10000,
+    });
+  }
+
+  await page.reload();
+  await expectHomeLoaded(page);
+  await expect(page.getByRole("link", { name: "Camping" })).toHaveCount(1);
+});
+
+test.describe("with a connection that fails before the browser notices", () => {
+  // The worker's Background Sync would send the queue on its own, and page
+  // routes don't see its requests.
+  test.use({ serviceWorkers: "block" });
+
+  test("a list is queued, and created once the server can be reached", async ({ page, ctx }) => {
+    await login(page, ctx.ownerEmail);
+    await expectHomeLoaded(page);
+
+    await page.route(app.requests.home, (route) => route.abort("internetdisconnected"));
+    await page.getByLabel("New list").fill("Camping");
+    await page.getByRole("button", { name: "Add" }).click();
+
+    await expect(page.getByText("Camping (pending", { exact: false })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
+    expect(await queuedMutationCount(page)).toBe(1);
+
+    await page.unroute(app.requests.home);
+    await page.reload();
+    await expect(page.getByRole("link", { name: "Camping" })).toHaveCount(1, { timeout: 10000 });
+    expect(await queuedMutationCount(page)).toBe(0);
+  });
+
+  test("a list isn't created twice when only the response is lost", async ({ page, ctx }) => {
+    await login(page, ctx.ownerEmail);
+    await expectHomeLoaded(page);
+
+    await page.route(app.requests.home, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      await route.fetch({ maxRedirects: 0 });
+      await route.abort("internetdisconnected");
+    });
+    await page.getByLabel("New list").fill("Camping");
+    await page.getByRole("button", { name: "Add" }).click();
+    await expect(page.getByText("Camping (pending", { exact: false })).toBeVisible();
+
+    await page.unroute(app.requests.home);
+    await page.reload();
+    await expect(page.getByRole("link", { name: "Camping" })).toHaveCount(1, { timeout: 10000 });
+    await expect.poll(() => queuedMutationCount(page)).toBe(0);
+
+    await page.reload();
+    await expectHomeLoaded(page);
+    await expect(page.getByRole("link", { name: "Camping" })).toHaveCount(1);
+    await page.getByRole("link", { name: "Camping" }).click();
+    await expect(page).toHaveURL("/lists/camping");
+  });
+
+  test("starring a list still works", async ({ page, ctx }) => {
+    await login(page, ctx.ownerEmail);
+    await expectHomeLoaded(page);
+
+    await page.route(app.requests.home, (route) => route.abort("internetdisconnected"));
+    const star = page.getByRole("button", { name: "Open Shopping on launch" });
+    // Home loads again once the change has been dealt with.
+    const reloaded = page.waitForEvent("requestfailed", (request) => request.method() === "GET");
+    await star.click();
+    await reloaded;
+
+    await page.unroute(app.requests.home);
+    await page.reload();
+    await expect(star).toHaveAttribute("aria-pressed", "true");
+  });
+});
+
 test("owner sees their two lists", async ({ page, ctx }) => {
   await login(page, ctx.ownerEmail);
 

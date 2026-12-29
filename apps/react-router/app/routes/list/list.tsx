@@ -303,6 +303,17 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
     return id;
   });
 
+  // The server's rows the form last took, sent with every save so the server
+  // can tell what this page changed (see changes-since.ts). Set only where the
+  // form takes them: here for our own saves, and in applyServerItems. Not
+  // read from loaderData, which the form can lag behind, so another member's
+  // edit would look like ours; nor from the form, which has our changes in it.
+  const [seen, setSeen] = useState({ items: toItemRefs(defaultValue.items), actionData });
+  if (seen.actionData !== actionData) {
+    const saved = actionData && "items" in actionData ? actionData.items : undefined;
+    setSeen({ items: saved ?? seen.items, actionData });
+  }
+
   const submit = useSubmit();
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -371,10 +382,8 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
 
   // Broadcasts sent while this page couldn't receive them (a backgrounded or
   // suspended tab, a dropped socket) are never redelivered, so the list on
-  // screen can silently miss other devices' changes. Every submit writes the
-  // value and position of each row it sends, so acting on that stale list
-  // would overwrite their edits and reorders. Refetch whenever we may have
-  // missed something.
+  // screen can silently miss other devices' changes. Refetch whenever we may
+  // have missed something.
   const refreshFromServer = useEffectEvent(() => {
     if (navigator.onLine) refresh();
   });
@@ -609,6 +618,7 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
     }
 
     intent.update({ name: fields.items.name, value: defaultValue.items });
+    setSeen({ items: toItemRefs(defaultValue.items), actionData });
   });
 
   // Note: deliberately NOT reactive to isOnline — on reconnect, defaultValue is
@@ -832,6 +842,7 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
             keeps rows this page hasn't seen rather than reading them as
             deleted (see toRpcPayload in list.server.ts). */}
         <input name={fields.explicitDeletes.name} value="true" type="hidden" />
+        <input name={fields.seen.name} value={JSON.stringify(seen.items)} type="hidden" />
         <Theme.Fields
           fieldNames={{
             primary: fields.themePrimary.name,

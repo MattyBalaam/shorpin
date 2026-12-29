@@ -14,12 +14,14 @@ test("supabase smoke", async ({ page }) => {
 
   // Resolves once a save of the list has been answered. A change shows on
   // the page before it's saved, so wait for this before a reload or closing
-  // the page, either of which aborts a save still in flight.
+  // the page, either of which aborts a save still in flight. A change made
+  // before the server's copy of the list arrives is sent as a replay.
+  const isListSave = [app.requests.list(listSlug), app.requests.listReplay(listSlug)];
   const listSaved = (on: Page) =>
     on.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
-        app.requests.list(listSlug)(new URL(response.url())),
+        isListSave.some((matches) => matches(new URL(response.url()))),
     );
 
   await test.step("login", async () => {

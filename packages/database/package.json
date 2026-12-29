@@ -2,9 +2,19 @@
   "name": "@shorpin/database",
   "version": "0.0.0",
   "private": true,
-  "description": "Types generated from the shared Supabase schema (supabase/migrations).",
+  "description": "Types generated from the shared Supabase schema (supabase/migrations), and tests of its SQL.",
   "type": "module",
   "exports": {
     ".": "./database.types.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test:unit": "vitest run"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }

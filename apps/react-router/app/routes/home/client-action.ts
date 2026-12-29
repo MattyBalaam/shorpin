@@ -4,6 +4,7 @@ import * as v from "valibot";
 
 import { serializeDefaultListCookie } from "~/lib/default-list";
 import { formDataToPairs } from "~/lib/form-data-codec";
+import { isNetworkOrServerError } from "~/lib/network-error";
 import {
   dequeueMutations,
   enqueueMutation,
@@ -23,8 +24,22 @@ import {
 } from "./home.schema";
 
 export async function clientAction({ request, serverAction }: Route.ClientActionArgs) {
-  if (navigator.onLine) return withStaleVersionRetry(serverAction);
+  if (!navigator.onLine) return saveOffline(request);
 
+  // From a clone, because serverAction consumes the original body.
+  const copy = request.clone();
+  try {
+    return await withStaleVersionRetry(serverAction);
+  } catch (error) {
+    // navigator.onLine lags a dropped connection by seconds on mobile. Safe
+    // even if the server did get the request and only its response was lost: a
+    // new list carries its id, and the other two end up the same if repeated.
+    if (!isNetworkOrServerError(error)) throw error;
+    return saveOffline(copy);
+  }
+}
+
+async function saveOffline(request: Request) {
   const formData = await request.formData();
 
   if (formData.get("intent") === SET_DEFAULT_LIST_INTENT) {
@@ -78,13 +93,13 @@ export async function clientAction({ request, serverAction }: Route.ClientAction
     return report(submission, { error: { issues: result.issues } });
   }
 
-  const listName = result.output["new-list"];
+  const { "new-list": listName, newListId } = result.output;
   const cached = await getHomeSnapshot<ListItem>();
   const existingSlugs = (cached?.lists ?? []).map((list) => list.slug);
   const slug = resolveSlug(slugify(listName), existingSlugs);
 
   const pendingList: ListItem = {
-    id: crypto.randomUUID(),
+    id: newListId ?? crypto.randomUUID(),
     name: listName,
     slug,
     user_id: cached?.userId ?? "",
@@ -99,7 +114,8 @@ export async function clientAction({ request, serverAction }: Route.ClientAction
 
   // Creation is append-only and slugs are de-duplicated server-side, so
   // (unlike list-item mutations) queued creates can just replay verbatim in
-  // order — no rebase needed.
+  // order — no rebase needed. Each carries the new list's id, so one sent
+  // twice still creates one list.
   await enqueueMutation({
     route: request.url,
     routeKey: "home",
