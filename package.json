@@ -30,10 +30,10 @@
   "devDependencies": {
     "@playwright/test": "catalog:",
     "@types/node": "catalog:",
-    "knip": "6.56.2",
-    "oxfmt": "0.83.0",
-    "oxlint": "^1.98.0",
-    "supabase": "3.6.0",
+    "knip": "6.58.0",
+    "oxfmt": "0.84.0",
+    "oxlint": "^1.99.0",
+    "supabase": "3.8.0",
     "typescript": "catalog:"
   },
   "engines": {
