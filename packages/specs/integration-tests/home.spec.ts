@@ -1,5 +1,14 @@
 import { expect, test } from "./fixtures";
-import { app, expectPageSnapshot, isPost, login } from "./helpers";
+import {
+  app,
+  expectHomeLoaded,
+  expectPageSnapshot,
+  isGet,
+  isPost,
+  login,
+  queuedMutationCount,
+  waitForPreloadedLists,
+} from "./helpers";
 
 test("owner can create a new list", async ({ page, ctx }) => {
   await login(page, ctx.ownerEmail);
@@ -130,6 +139,126 @@ test("a stale-session redirect during reconnect sync doesn't drop a queued list,
   // retry (not just onOnline) can pick this queued entry back up.
   await page.reload();
   await expect(page.getByRole("link", { name: "Camping" })).toBeVisible({ timeout: 10000 });
+});
+
+test("a list created offline stays pending if the server fails to create it", async ({
+  page,
+  ctx,
+  context,
+}) => {
+  await login(page, ctx.ownerEmail);
+
+  await context.setOffline(true);
+  // The mock rejects this name with a database error.
+  await page.getByLabel("New list").fill("__fail__");
+  await page.getByRole("button", { name: "Add" }).click();
+  await expect.poll(() => queuedMutationCount(page)).toBe(1);
+
+  const replayed = page.waitForResponse(isPost(app.requests.homeReplay));
+  await context.setOffline(false);
+  await (await replayed).finished();
+
+  // Long enough for a wrongly delivered entry to be dropped.
+  await page.waitForTimeout(500);
+  expect(await queuedMutationCount(page)).toBe(1);
+  await expect(page.getByText("__fail__ (pending", { exact: false })).toBeVisible();
+});
+
+test("a list created offline is created once with home open in two tabs", async ({
+  page,
+  ctx,
+  context,
+}) => {
+  await login(page, ctx.ownerEmail);
+  const otherTab = await context.newPage();
+  await otherTab.goto("/");
+  await expect(otherTab.locator('html[data-hydrated-path="/"]')).toBeAttached();
+  await expectHomeLoaded(otherTab);
+
+  await context.setOffline(true);
+  await expect(otherTab.getByText("Offline", { exact: true })).toBeVisible();
+  await page.getByLabel("New list").fill("Camping");
+  await page.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByText("Camping (pending", { exact: false })).toBeVisible({
+    timeout: 10000,
+  });
+
+  // Both tabs send the same queue. Each shows the list once it's done.
+  await context.setOffline(false);
+  for (const tab of [page, otherTab]) {
+    await expect(tab.getByRole("link", { name: "Camping" }).first()).toBeVisible({
+      timeout: 10000,
+    });
+  }
+
+  await page.reload();
+  await expectHomeLoaded(page);
+  await expect(page.getByRole("link", { name: "Camping" })).toHaveCount(1);
+});
+
+test.describe("with a connection that fails before the browser notices", () => {
+  // The worker's Background Sync would send the queue on its own, and page
+  // routes don't see its requests.
+  test.use({ serviceWorkers: "block" });
+
+  test("a list is queued, and created once the server can be reached", async ({ page, ctx }) => {
+    await login(page, ctx.ownerEmail);
+    await expectHomeLoaded(page);
+
+    await page.route(app.requests.home, (route) => route.abort("internetdisconnected"));
+    await page.getByLabel("New list").fill("Camping");
+    await page.getByRole("button", { name: "Add" }).click();
+
+    await expect(page.getByText("Camping (pending", { exact: false })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
+    expect(await queuedMutationCount(page)).toBe(1);
+
+    await page.unroute(app.requests.home);
+    await page.reload();
+    await expect(page.getByRole("link", { name: "Camping" })).toHaveCount(1, { timeout: 10000 });
+    expect(await queuedMutationCount(page)).toBe(0);
+  });
+
+  test("a list isn't created twice when only the response is lost", async ({ page, ctx }) => {
+    await login(page, ctx.ownerEmail);
+    await expectHomeLoaded(page);
+
+    await page.route(app.requests.home, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      await route.fetch({ maxRedirects: 0 });
+      await route.abort("internetdisconnected");
+    });
+    await page.getByLabel("New list").fill("Camping");
+    await page.getByRole("button", { name: "Add" }).click();
+    await expect(page.getByText("Camping (pending", { exact: false })).toBeVisible();
+
+    await page.unroute(app.requests.home);
+    await page.reload();
+    await expect(page.getByRole("link", { name: "Camping" })).toHaveCount(1, { timeout: 10000 });
+    await expect.poll(() => queuedMutationCount(page)).toBe(0);
+
+    await page.reload();
+    await expectHomeLoaded(page);
+    await expect(page.getByRole("link", { name: "Camping" })).toHaveCount(1);
+    await page.getByRole("link", { name: "Camping" }).click();
+    await expect(page).toHaveURL("/lists/camping");
+  });
+
+  test("starring a list still works", async ({ page, ctx }) => {
+    await login(page, ctx.ownerEmail);
+    await expectHomeLoaded(page);
+
+    await page.route(app.requests.home, (route) => route.abort("internetdisconnected"));
+    const star = page.getByRole("button", { name: "Open Shopping on launch" });
+    // Home loads again once the change has been dealt with.
+    const reloaded = page.waitForEvent("requestfailed", (request) => request.method() === "GET");
+    await star.click();
+    await reloaded;
+
+    await page.unroute(app.requests.home);
+    await page.reload();
+    await expect(star).toHaveAttribute("aria-pressed", "true");
+  });
 });
 
 test("owner sees their two lists", async ({ page, ctx }) => {
@@ -309,6 +438,23 @@ test("shows unread badge for lists not yet opened", async ({ page, ctx }) => {
   }).toPass();
 });
 
+test("preloading lists in the background leaves them unread", async ({ page, ctx }) => {
+  const preload = page.waitForResponse(isGet(app.requests.listPreload));
+  await login(page, ctx.ownerEmail);
+  expect((await preload).ok()).toBe(true);
+  await waitForPreloadedLists(page, 2);
+
+  await page.reload();
+  await expect(page.getByText("30 unread")).toBeVisible();
+
+  // Really opening it still marks what's new, then counts as the view.
+  await page.getByRole("link", { name: "Shopping" }).click();
+  await expect(page.locator('[data-new="true"]')).toHaveCount(30);
+  await page.getByRole("link", { name: "Back to index" }).click();
+  await expect(page.getByLabel("New list")).toBeVisible();
+  await expect(page.getByText(/unread/)).not.toBeVisible();
+});
+
 test("empty list shows no unread badge", async ({ page, ctx }) => {
   await login(page, ctx.ownerEmail);
 
@@ -443,5 +589,6 @@ test("installed app opens the starred list on launch even without start_url (iOS
 
 test("home page matches its snapshot", { tag: "@visual" }, async ({ page, ctx }) => {
   await login(page, ctx.ownerEmail);
+  await expectHomeLoaded(page);
   await expectPageSnapshot(page, "home");
 });

@@ -1,5 +1,5 @@
 import { test, expect } from "./fixtures";
-import { app, expectPageSnapshot, login } from "./helpers";
+import { app, expectHomeLoaded, expectPageSnapshot, login } from "./helpers";
 
 test("admin sees pending sign-ups count on home page", async ({ page, ctx }) => {
   await login(page, ctx.ownerEmail);
@@ -64,6 +64,9 @@ test("client-side navigation to a route with no offline handling of its own show
 }) => {
   await login(page, ctx.ownerEmail);
 
+  // The route's code comes from the service worker's precache.
+  await page.evaluate(() => navigator.serviceWorker.ready);
+
   // Genuinely offline (not just this one request aborted), distinguishing
   // ErrorState's two branches: navigator.onLine false takes priority over
   // the generic "server unreachable" wording. A real (non-SPA) navigation
@@ -82,6 +85,7 @@ test("client-side navigation to a route with no offline handling of its own show
 test("sign-ups modal matches its snapshot", { tag: "@visual" }, async ({ page, ctx }) => {
   await login(page, ctx.ownerEmail);
   await page.goto("/sign-ups");
+  await expectHomeLoaded(page);
   // The seeded sign-up date is fixed; masked in case of timezone differences.
   await expectPageSnapshot(page, "sign-ups", { mask: [page.locator("time")] });
 });

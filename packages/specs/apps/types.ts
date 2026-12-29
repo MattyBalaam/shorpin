@@ -39,6 +39,8 @@ export interface AppAdapter {
   requests: {
     /** A list's data: loading it (GET) and saving changes to it (POST). */
     list(slug: string): RequestMatcher;
+    /** Changes to a list sent later, e.g. made while it was still opening. */
+    listReplay(slug: string): RequestMatcher;
     /** A list's style dialog: loading and saving the list's own style. */
     listStyle(slug: string): RequestMatcher;
     /** Home's in-page saves, such as starring a list. */
@@ -49,6 +51,8 @@ export interface AppAdapter {
     style: RequestMatcher;
     /** The sign-ups dialog's data. */
     signUps: RequestMatcher;
+    /** Home's background download of every list, for offline use. */
+    listPreload: RequestMatcher;
     /** Every data request a client-side navigation makes. */
     navigationData: RequestMatcher;
   };
@@ -62,6 +66,9 @@ export interface AppAdapter {
 
   /** Where the client keeps changes made offline until they sync. */
   offlineQueue: { database: string; store: string };
+
+  /** Where the client keeps its offline copy of each list, one record a list. */
+  offlineLists: { database: string; store: string };
 
   /**
    * Specs this app doesn't pass yet, by test title. Each is marked

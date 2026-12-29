@@ -8,6 +8,7 @@ import {
   backendCookieOptions,
   canChooseBackend,
   parseBackend,
+  readMockSpeed,
   type Backend,
 } from "~/lib/supabase-backend";
 import { createSupabaseClient, requestBackend } from "~/lib/supabase.server";
@@ -24,13 +25,14 @@ const loadPreviewUser = () =>
 
 /**
  * Only login.dev.tsx (mock and preview builds) uses this: the backend the
- * preview will sign in to (see supabase-backend.ts), and the preview users'
- * emails when one-click sign-in is set up.
+ * preview will sign in to (see supabase-backend.ts), how slowly the mock
+ * answers, and the preview users' emails when one-click sign-in is set up.
  */
 export async function loader({ request }: { request: Request }) {
   return {
     canChooseBackend,
     backend: parseBackend(requestBackend(request)),
+    mockSpeed: readMockSpeed(request.headers.get("Cookie")),
     previewUsers: (await loadPreviewUser())?.previewUsers(request) ?? null,
   };
 }

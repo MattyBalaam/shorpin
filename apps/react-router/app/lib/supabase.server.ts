@@ -3,7 +3,8 @@ import { createServerClient, parseCookieHeader, serializeCookieHeader } from "@s
 import { type AuthError, isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { redirect, href } from "react-router";
 import type { Database } from "@shorpin/database";
-import { BACKEND_COOKIE, supabaseConfig } from "./supabase-backend";
+import { DEFAULT_MOCK_SPEED, MOCK_SPEED_HEADER } from "@shorpin/mocks/speed";
+import { BACKEND_COOKIE, parseBackend, readMockSpeed, supabaseConfig } from "./supabase-backend";
 import { SupaBaseContext } from "./supabase.middleware";
 
 /** The request's BACKEND_COOKIE value (see supabase-backend.ts). */
@@ -11,6 +12,14 @@ export function requestBackend(request: Request) {
   return parseCookieHeader(request.headers.get("Cookie") ?? "").find(
     (c) => c.name === BACKEND_COOKIE,
   )?.value;
+}
+
+/** Tells the mock how slowly to answer, if not its default; nothing for a real project. */
+function mockSpeedHeaders(request: Request, backend: string | undefined): Record<string, string> {
+  const speed = readMockSpeed(request.headers.get("Cookie"));
+  return speed !== DEFAULT_MOCK_SPEED && parseBackend(backend) === "mock"
+    ? { [MOCK_SPEED_HEADER]: speed }
+    : {};
 }
 
 /**
@@ -24,6 +33,7 @@ export function createSupabaseClient(request: Request, backend = requestBackend(
   const { url, key } = supabaseConfig(backend);
 
   const supabase = createServerClient<Database>(url, key, {
+    global: { headers: mockSpeedHeaders(request, backend) },
     cookies: {
       getAll() {
         return parseCookieHeader(request.headers.get("Cookie") ?? "").filter(

@@ -4,12 +4,13 @@ packages:
 
 # Versions shared by more than one package, so the apps can't drift apart.
 catalog:
-  "@playwright/test": "1.66.0"
+  "@playwright/test": "1.66.1"
   "@types/node": "24.19.5"
   "@types/ws": "8.18.2"
   "@msw/data": "1.1.10"
-  "@supabase/supabase-js": "2.120.1"
-  "msw": "3.0.11"
-  "typescript": "7.0.2"
+  "@supabase/supabase-js": "2.121.0"
+  "msw": "3.0.13"
+  "typescript": "7.1.2"
   "valibot": "1.6.0"
-  "ws": "8.23.3"
+  "vitest": "5.1.2"
+  "ws": "8.23.4"

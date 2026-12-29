@@ -4,6 +4,7 @@ import {
   href,
   isRouteErrorResponse,
   LayoutRouteProps,
+  matchPath,
   Links,
   Meta,
   Outlet,
@@ -20,7 +21,7 @@ import { activateWaitingWorker, watchForUpdates } from "~/lib/service-worker.cli
 import { toast } from "~/lib/toast";
 import { reportError } from "~/lib/monitoring.client";
 import { isNetworkOrServerError } from "~/lib/network-error";
-import { mocksEnabled } from "~/lib/supabase-backend";
+import { mocksBanner } from "~/lib/supabase-backend";
 import { supabaseContext, supabaseMiddleware } from "~/lib/supabase.middleware";
 import {
   APP_STYLE_ATTRIBUTE,
@@ -75,7 +76,7 @@ export const loader = async ({ context, request }: Route.LoaderArgs) => {
   const cookieHeader = request.headers.get("Cookie");
   const colorScheme = parseColorScheme(cookieHeader);
   // Preview builds on the in-process mock show a banner (see Layout).
-  const mocks = mocksEnabled(cookieHeader);
+  const banner = mocksBanner(cookieHeader);
 
   // The cookie caches the account's style (see app/lib/app-style.ts). Home
   // always consults the profile too, so a change made on another device
@@ -86,15 +87,15 @@ export const loader = async ({ context, request }: Route.LoaderArgs) => {
   // otherwise.
   const pathname = new URL(request.url).pathname.replace(/_?\.data$/, "");
   if (cached && pathname !== href("/"))
-    return { toast, colorScheme, mocksEnabled: mocks, appStyle: cached };
+    return { toast, colorScheme, mocksBanner: banner, appStyle: cached };
 
   const accountStyle = await readAccountAppStyle(context.get(supabaseContext));
   if (!accountStyle)
-    return { toast, colorScheme, mocksEnabled: mocks, appStyle: cached ?? DEFAULT_APP_STYLE };
-  if (accountStyle === cached) return { toast, colorScheme, mocksEnabled: mocks, appStyle: cached };
+    return { toast, colorScheme, mocksBanner: banner, appStyle: cached ?? DEFAULT_APP_STYLE };
+  if (accountStyle === cached) return { toast, colorScheme, mocksBanner: banner, appStyle: cached };
 
   return data(
-    { toast, colorScheme, mocksEnabled: mocks, appStyle: accountStyle },
+    { toast, colorScheme, mocksBanner: banner, appStyle: accountStyle },
     { headers: { "Set-Cookie": serializeAppStyleCookie(accountStyle) } },
   );
 };
@@ -112,7 +113,7 @@ export async function clientLoader({ serverLoader }: Route.ClientLoaderArgs) {
       return {
         toast: undefined,
         colorScheme: parseColorScheme(document.cookie),
-        mocksEnabled: mocksEnabled(document.cookie),
+        mocksBanner: mocksBanner(document.cookie),
         appStyle: parseAppStyle(document.cookie),
       };
     }
@@ -124,8 +125,26 @@ export async function clientLoader({ serverLoader }: Route.ClientLoaderArgs) {
 // whole app into the error boundary (e.g. after an offline clientAction on
 // the list route). Route-level shouldRevalidate guards only cover their own route;
 // the root loader revalidates after every action without this.
-export function shouldRevalidate({ defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+//
+// Nor when following a link to a list, or back home from one: those open at
+// once from their saved copies (see routes/list/opening.client.ts and
+// routes/home/client-cache.ts), which waiting for this would undo. They
+// reload as soon as they're open, this loader included.
+export function shouldRevalidate({
+  currentUrl,
+  nextUrl,
+  formMethod,
+  defaultShouldRevalidate,
+}: ShouldRevalidateFunctionArgs) {
   if (typeof navigator !== "undefined" && !navigator.onLine) {
+    return false;
+  }
+  if (
+    !formMethod &&
+    currentUrl.pathname !== nextUrl.pathname &&
+    (matchPath("/lists/:list", nextUrl.pathname) ||
+      (nextUrl.pathname === href("/") && matchPath("/lists/:list", currentUrl.pathname)))
+  ) {
     return false;
   }
   return defaultShouldRevalidate;
@@ -139,7 +158,7 @@ export function Layout({ children }: LayoutRouteProps) {
   const appStyle = useEffectiveAppStyle();
   const colorScheme = useColorScheme();
   // Absent when the root loader failed (the error boundary renders here too).
-  const showMocksBanner = useRouteLoaderData<typeof loader>("root")?.mocksEnabled ?? false;
+  const banner = useRouteLoaderData<typeof loader>("root")?.mocksBanner;
 
   return (
     <html
@@ -164,7 +183,7 @@ export function Layout({ children }: LayoutRouteProps) {
       </head>
       <body>
         <div aria-hidden className={styles.statusBarBackdrop} />
-        {showMocksBanner && <p className={styles.mocksBanner}>Mocks enabled</p>}
+        {banner && <p className={styles.mocksBanner}>{banner}</p>}
         {children}
         <ScrollRestoration />
         <Scripts />

@@ -37,8 +37,8 @@ function ReorderableItem({
   // Only shrink Conform's tracked array (which renumbers every later item's
   // field name) once this row's exit animation has actually finished. Doing it
   // any earlier would let a sibling get renumbered into this row's field name
-  // while its inputs are still mounted, and mutate_list writes each submitted
-  // row's value and position, so it relies on the items array being right.
+  // while its inputs are still mounted, and the save would then read as an
+  // edit or a move of the wrong row.
   function commitRemoval() {
     onRemove(index);
   }

@@ -3,6 +3,10 @@ export interface ListItemRef {
   value: string;
 }
 
+export function toItemRefs(items: ReadonlyArray<ListItemRef>): ListItemRef[] {
+  return items.map(({ id, value }) => ({ id, value }));
+}
+
 /**
  * Rebases locally-queued list edits onto freshly-fetched server state, so
  * concurrent changes from other devices survive reconnect sync instead of

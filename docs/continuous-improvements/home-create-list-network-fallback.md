@@ -2,7 +2,9 @@
 
 ## Status
 
-Planned. Follows the list-page change that queues item edits when the request fails, not only when `navigator.onLine` is false (README, "Offline / Local-first").
+Done, as described below, with one addition: home and the service worker now share one queue sender, which runs in one place at a time (`apps/react-router/app/lib/home-queue.client.ts`). See the README, "Offline / Local-first".
+
+It followed the list-page change that queues item edits when the request fails, not only when `navigator.onLine` is false.
 
 ## Problem
 

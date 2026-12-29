@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "./fixtures";
-import { app, login } from "./helpers";
+import { app, isGet, login, queuedMutationCount, waitForPreloadedLists } from "./helpers";
 
 // SW-shaped assertions live here, separate from the per-route offline CRUD
 // specs (list.spec.ts, home.spec.ts): this file needs a different lifecycle
@@ -74,6 +74,37 @@ test("hard reload while offline shows the last-cached page, not the generic offl
   await expect(page.getByLabel("Edit Milk")).toBeVisible();
 });
 
+// The cached page can be older than the list's saved copy. Editing its rows
+// would tell the server to delete whatever was added since.
+test("an edit after an offline reload keeps items saved since the page was cached", async ({
+  page,
+  context,
+  ctx,
+}) => {
+  await login(page, ctx.ownerEmail);
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => {}));
+  await page.goto("/lists/shopping");
+  await expect(page.getByLabel("Edit Milk")).toBeVisible();
+
+  const reloaded = page.waitForResponse(isGet(app.requests.list("shopping")));
+  await page.getByLabel("New item").fill("Jam");
+  await page.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByLabel("Edit Jam")).toBeVisible();
+  await (await reloaded).finished();
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByLabel("Edit Jam")).toBeVisible();
+  await page.getByRole("button", { name: "Delete Bread" }).click();
+  await expect.poll(() => queuedMutationCount(page)).toBe(1);
+
+  await context.setOffline(false);
+  await expect.poll(() => queuedMutationCount(page)).toBe(0);
+  await page.goto("/lists/shopping");
+  await expect(page.getByLabel("Edit Jam")).toBeVisible();
+  await expect(page.getByLabel("Edit Bread")).toHaveCount(0);
+});
+
 test("an offline edit still queues successfully even when Background Sync is unavailable", async ({
   page,
   context,
@@ -120,6 +151,68 @@ test("navigating back to a visited list while the network is down shows the cach
   await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
 });
 
+test("a list never opened on this device opens after an offline launch, new markers included", async ({
+  page,
+  context,
+  ctx,
+}) => {
+  await login(page, ctx.ownerEmail);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await waitForPreloadedLists(page, 2);
+  // A real navigation, so the service worker caches home's page.
+  await page.goto("/");
+  await expect(page.getByLabel("New list")).toBeVisible();
+
+  // Starting from cache matters: nothing learned online is still in memory.
+  await context.setOffline(true);
+  await page.reload();
+  await page.getByRole("link", { name: "Shopping" }).click();
+
+  await expect(page.getByLabel("Edit Milk")).toBeVisible();
+  await expect(page.locator('[data-new="true"]')).toHaveCount(30);
+});
+
+test("preloading lists on reconnect keeps a list's queued offline edits", async ({
+  page,
+  context,
+  ctx,
+}) => {
+  // Held back until reconnecting, so that Shopping, saved by opening it, is
+  // the only list stored and a second one shows the preload has been saved.
+  await page.route(app.requests.listPreload, (route) => route.abort());
+  await login(page, ctx.ownerEmail);
+  await page.getByRole("link", { name: "Shopping" }).click();
+  await expect(page.getByLabel("Edit Milk")).toBeVisible();
+  await waitForPreloadedLists(page, 1);
+
+  await context.setOffline(true);
+  await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  await page.getByLabel("New item").fill("Offline butter");
+  await page.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByLabel("Edit Offline butter")).toBeVisible();
+
+  await page.getByRole("link", { name: "Back to index" }).click();
+  await expect(page.getByLabel("New list")).toBeVisible();
+  await page.unroute(app.requests.listPreload);
+  await context.setOffline(false);
+  await waitForPreloadedLists(page, 2);
+
+  // Opening the list syncs the queued edit; its snapshot must still hold it.
+  await page.getByRole("link", { name: "Shopping" }).click();
+  await expect(page.getByLabel("Edit Offline butter")).toBeVisible();
+  await expect(page.getByLabel("Edit Milk")).toBeVisible();
+});
+
+test("a deleted list's saved copy is removed", async ({ page, ctx }) => {
+  await login(page, ctx.ownerEmail);
+  await waitForPreloadedLists(page, 2);
+
+  await page.goto("/lists/owner-empty/confirm-delete");
+  await page.getByRole("button", { name: "Yes" }).click();
+  await page.waitForURL("/");
+  await waitForPreloadedLists(page, 1);
+});
+
 test("cancelling the network error modal goes back to the previous page", async ({
   page,
   context,
@@ -127,6 +220,9 @@ test("cancelling the network error modal goes back to the previous page", async 
 }) => {
   await login(page, ctx.ownerEmail);
   await expect(page.getByLabel("New list")).toBeVisible();
+
+  // The route's code comes from the service worker's precache.
+  await page.evaluate(() => navigator.serviceWorker.ready);
 
   // /sign-ups has no offline cache, so an SPA navigation to it while
   // offline lands on the network error modal.

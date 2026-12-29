@@ -307,12 +307,15 @@ jobs:
         # The project ref is the subdomain of the hosted project URL
         # (https://<ref>.supabase.co), so it needs no secret of its own.
         #
+        # --yes: since CLI 3 a hosted push asks for confirmation, which CI
+        # can't answer.
+        #
         # node, not jq, for the URL-encoding: jq isn't in the Playwright
         # container image this job runs in.
         run: |
           project_ref=$(node -e 'process.stdout.write(new URL(process.env.SUPABASE_URL).hostname.split(".")[0])')
           encoded_password=$(node -e 'process.stdout.write(encodeURIComponent(process.env.SUPABASE_DB_PASSWORD))')
-          pnpm exec supabase db push --db-url "postgresql://postgres.${project_ref}:${encoded_password}@${SUPABASE_POOLER_HOST}:5432/postgres"
+          pnpm exec supabase db push --yes --db-url "postgresql://postgres.${project_ref}:${encoded_password}@${SUPABASE_POOLER_HOST}:5432/postgres"
         env:
           SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL }}
           SUPABASE_DB_PASSWORD: ${{ secrets.E2E_SUPABASE_DB_PASSWORD }}
@@ -391,9 +394,12 @@ jobs:
         # across shared backends, and the CLI's migration runner uses
         # prepared statements, which collide across pooled connections
         # ("prepared statement already exists", SQLSTATE 42P05).
+        #
+        # --yes because CI can't answer the CLI's confirmation prompt: merging
+        # to main is the approval.
         run: |
           encoded_password=$(jq -rn --arg v "$SUPABASE_DB_PASSWORD" '$v|@uri')
-          pnpm exec supabase db push --db-url "postgresql://postgres.${SUPABASE_PROJECT_REF}:${encoded_password}@aws-1-eu-west-1.pooler.supabase.com:5432/postgres"
+          pnpm exec supabase db push --yes --db-url "postgresql://postgres.${SUPABASE_PROJECT_REF}:${encoded_password}@aws-1-eu-west-1.pooler.supabase.com:5432/postgres"
         env:
           SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}

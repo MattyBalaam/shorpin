@@ -4,6 +4,9 @@ import { ListItem as ListItemDB } from "~/lib/supabase.middleware";
 
 export const zCreate = v.object({
   "new-list": v.pipe(v.string(), v.minLength(1, "List name is required")),
+  // The new list's id, made by the browser, so a request sent twice (its
+  // response was lost, or it was queued too) creates one list.
+  newListId: v.optional(v.pipe(v.string(), v.uuid())),
 });
 
 export const REORDER_LISTS_INTENT = "reorder-lists";

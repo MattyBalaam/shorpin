@@ -56,6 +56,9 @@ export const zList = v.object({
   // Ids this submission deletes. Rows missing from `items` are otherwise
   // kept: they're ones this client hasn't seen yet (migration 20261111000000).
   deletedIds: v.optional(v.array(v.pipe(v.string(), v.uuid())), []),
+  // The server's rows this page was showing, as JSON, to tell what it changed
+  // (see changes-since.ts). Older clients don't send it.
+  seen: v.optional(v.pipe(v.string(), v.parseJson(), v.array(zItem))),
   themePrimary: v.optional(v.string()),
   themeSecondary: v.optional(v.string()),
 });

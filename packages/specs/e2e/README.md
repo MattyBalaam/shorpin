@@ -29,7 +29,8 @@ The tests use `playwright.supabase.config.ts` which:
 
 ## Test files
 
-| File                     | What it covers                                           |
-| ------------------------ | -------------------------------------------------------- |
-| `supabase-smoke.spec.ts` | Basic Supabase connectivity and auth                     |
-| `sign-up.spec.ts`        | Request access, invite link, set password, sign in again |
+| File                     | What it covers                                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `supabase-smoke.spec.ts` | Basic Supabase connectivity and auth                                                                                                  |
+| `sign-up.spec.ts`        | Request access, invite link, set password, sign in again                                                                              |
+| `open-list.spec.ts`      | Two members: a list opens from its saved copy, the view is recorded, and edits made before the server answers keep the other member's |

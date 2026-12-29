@@ -49,7 +49,7 @@ export const backend = style({
 
 export const backendOption = style({
   display: "flex",
-  alignItems: "baseline",
+  alignItems: "center",
   gap: vars.spacing.sm,
   fontSize: vars.fontSize.sm,
 });
