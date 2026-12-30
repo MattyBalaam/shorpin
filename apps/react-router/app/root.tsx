@@ -18,6 +18,7 @@ import {
 } from "react-router";
 import { getToast, toastMiddleware } from "remix-toast/middleware";
 import { activateWaitingWorker, watchForUpdates } from "~/lib/service-worker.client";
+import { rememberBuild } from "~/lib/build";
 import { toast } from "~/lib/toast";
 import { reportError } from "~/lib/monitoring.client";
 import { isNetworkOrServerError } from "~/lib/network-error";
@@ -247,6 +248,10 @@ export default function App() {
     },
     [pathname],
   );
+
+  useEffect(function rememberRunningBuild() {
+    rememberBuild();
+  }, []);
 
   useEffect(function trackKeyboardViewport() {
     // TEMPORARY: iOS Safari doesn't support `interactive-widget=resizes-content`

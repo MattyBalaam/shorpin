@@ -21,6 +21,7 @@ import { ErrorState } from "~/components/error-state/error-state";
 import { ActionLabel, PageHeader } from "~/components/page-header/page-header";
 import { useIsOnline } from "~/components/online-status/online-status";
 import { ScrollArea } from "~/components/scroll-area/scroll-area";
+import { StartupStatus } from "~/components/startup-status/startup-status";
 import { VisuallyHidden } from "~/components/visually-hidden/visually-hidden";
 import { sendHomeQueue } from "~/lib/home-queue.client";
 import { listQueuedMutations } from "~/lib/offline-store.client";
@@ -53,9 +54,8 @@ export const handle = {
 
 export function HydrateFallback() {
   return (
-    <div role="status" className={styles.hydrateFallback}>
-      <VisuallyHidden>Loading...</VisuallyHidden>
-      <Spinner />
+    <div className={styles.hydrateFallback}>
+      <StartupStatus fetchingLabel="Fetching your lists…" />
     </div>
   );
 }

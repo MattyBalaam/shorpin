@@ -587,6 +587,56 @@ test("installed app opens the starred list on launch even without start_url (iOS
   await expect(page).toHaveURL("/");
 });
 
+test.describe("startup status", () => {
+  // Its precache would answer requests before they can be held.
+  test.use({ serviceWorkers: "block" });
+
+  test("says whether it's starting, updating or fetching data", async ({ page, ctx }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "standalone", { value: true });
+    });
+    await login(page, ctx.ownerEmail);
+    const starred = page.waitForResponse(isPost(app.requests.home));
+    await page.getByRole("button", { name: "Open Shopping on launch" }).click();
+    await starred;
+
+    let releaseScripts = Promise.withResolvers<void>();
+    await page.route(
+      (url) => url.pathname.endsWith(".js"),
+      async (route) => {
+        await releaseScripts.promise;
+        await route.continue();
+      },
+    );
+    const releaseData = Promise.withResolvers<void>();
+    await page.route(app.requests.navigationData, async (route) => {
+      await releaseData.promise;
+      await route.continue();
+    });
+
+    await page.goto("/", { waitUntil: "commit" });
+    await expect(page.getByText("Starting app…")).toBeVisible();
+
+    // As if another build had run here last.
+    await page.evaluate((key) => localStorage.setItem(key, "older-build"), app.lastBuildKey);
+    await page.goto("/", { waitUntil: "commit" });
+    await expect(page.getByText("Updating app…")).toBeVisible();
+
+    // The launch now asks the server for the starred list.
+    releaseScripts.resolve();
+    await expect(page.getByText("Fetching your lists…")).toBeVisible();
+
+    releaseData.resolve();
+    await expect(page).toHaveURL("/lists/shopping");
+
+    // This build has run now, so the next start isn't an update.
+    releaseScripts = Promise.withResolvers<void>();
+    await page.goto("/", { waitUntil: "commit" });
+    await expect(page.getByText("Starting app…")).toBeVisible();
+    releaseScripts.resolve();
+  });
+});
+
 test("home page matches its snapshot", { tag: "@visual" }, async ({ page, ctx }) => {
   await login(page, ctx.ownerEmail);
   await expectHomeLoaded(page);

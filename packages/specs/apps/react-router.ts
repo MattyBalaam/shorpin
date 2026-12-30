@@ -50,5 +50,7 @@ export const reactRouter: AppAdapter = {
   offlineQueue: { database: "shorpin-offline", store: "mutation-queue" },
   offlineLists: { database: "shorpin-offline", store: "list-snapshots" },
 
+  lastBuildKey: "shorpin-last-build",
+
   parityGaps: [],
 };
