@@ -48,6 +48,7 @@ import {
   isAwaitingServer,
   isShowingSavedCopy,
   loadList,
+  loadSavedCopy,
   markListShown,
   sendEditsToSavedCopy,
   shownItems,
@@ -64,8 +65,8 @@ export async function clientLoader({ params, request, serverLoader }: Route.Clie
   // Cached fallbacks are flagged so reconnect sync never mistakes them for
   // fresh server state (see performRebaseSync).
   if (!navigator.onLine) {
-    const cached = await getListSnapshot<ListLoaderData>(slug);
-    if (cached) return { ...cached.serverData, fromCache: true };
+    const cached = await loadSavedCopy(slug);
+    if (cached) return cached;
   }
 
   try {
@@ -74,8 +75,8 @@ export async function clientLoader({ params, request, serverLoader }: Route.Clie
     console.error("Error in clientLoader", error);
 
     if (isNetworkOrServerError(error)) {
-      const cached = await getListSnapshot<ListLoaderData>(slug);
-      if (cached) return { ...cached.serverData, fromCache: true };
+      const cached = await loadSavedCopy(slug);
+      if (cached) return cached;
     }
     throw error;
   }
