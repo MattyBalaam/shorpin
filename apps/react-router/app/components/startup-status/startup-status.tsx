@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { Spinner } from "~/components/spinner/spinner";
 import { updatingLabelScript } from "~/lib/build";
 import * as styles from "./startup-status.css";
@@ -8,18 +7,18 @@ import * as styles from "./startup-status.css";
  * that's the app's scripts; after that, the route's clientLoader.
  */
 export function StartupStatus({ fetchingLabel }: { fetchingLabel: string }) {
-  const [hydrated, setHydrated] = useState(false);
-
-  useEffect(function markHydrated() {
-    setHydrated(true);
-  }, []);
-
   return (
     <div role="status" className={styles.status}>
       <Spinner />
-      {/* The script may have changed the text before hydration. */}
-      <span className={styles.label} suppressHydrationWarning>
-        {hydrated ? fetchingLabel : "Starting app…"}
+      {/* The script may change the text before hydration; the ref does on hydration. */}
+      <span
+        className={styles.label}
+        ref={(label) => {
+          if (label) label.textContent = fetchingLabel;
+        }}
+        suppressHydrationWarning
+      >
+        Starting app…
       </span>
       <script dangerouslySetInnerHTML={{ __html: updatingLabelScript("Updating app…") }} />
     </div>
