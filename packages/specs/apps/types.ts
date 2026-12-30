@@ -70,6 +70,9 @@ export interface AppAdapter {
   /** Where the client keeps its offline copy of each list, one record a list. */
   offlineLists: { database: string; store: string };
 
+  /** The `localStorage` key naming the build that last ran on this device. */
+  lastBuildKey: string;
+
   /**
    * Specs this app doesn't pass yet, by test title. Each is marked
    * `test.fixme` with the reason, so gaps stay visible in every report

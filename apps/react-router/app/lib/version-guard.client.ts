@@ -6,9 +6,8 @@
 // if they differ, forces the service worker to take over the new build
 // before a single silent retry of the failed action.
 
+import { BUILD_HASH } from "./build";
 import { applyUpdateNow } from "./service-worker.client";
-
-const BUILD_HASH = import.meta.env.VITE_GIT_HASH ?? "unknown";
 
 async function isAppStale(): Promise<boolean> {
   try {
