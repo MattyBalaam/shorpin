@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Outlet, useRouteLoaderData } from "react-router";
 import { toast } from "~/lib/toast";
+import { ListSync } from "~/components/list-sync/list-sync";
 import { Notifications } from "~/components/notifications/notifications";
 import {
   OnlineStatusIndicator,
@@ -27,6 +28,7 @@ export default function AppLayout() {
     <OnlineStatusProvider>
       <OnlineStatusIndicator />
       <Notifications />
+      <ListSync />
       <Outlet />
     </OnlineStatusProvider>
   );

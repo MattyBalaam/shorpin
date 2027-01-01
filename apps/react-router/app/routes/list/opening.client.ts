@@ -1,42 +1,22 @@
-import { href } from "react-router";
-import { pairsToFormData } from "~/lib/form-data-codec";
-import { isSuccessfulReplay } from "~/lib/mutation-replay";
-import { type ListItemRef, toItemRefs } from "~/lib/offline-merge";
-import {
-  confirmListEdits,
-  getListSnapshot,
-  listQueuedMutations,
-  listRouteKey,
-  saveListSnapshot,
-} from "~/lib/offline-store.client";
+import { toItemRefs } from "~/lib/offline-merge";
+import { getListSnapshot, saveListSnapshot } from "~/lib/offline-store.client";
 import type { ListLoaderData } from "./list.server";
-import type { PreloadedList } from "./preload";
-import { rebaseSubmission } from "./rebase-submission";
+import { withQueuedEdits } from "./queued-edits.client";
+import { listSyncSettled } from "./sync.client";
 
 // Opening a list shows its saved copy at once, while the server's answer is
 // still on its way (README "Opening a list"). This module holds that request,
-// which outlives the navigation that started it, and any edits made before it
-// answers.
+// which outlives the navigation that started it. Edits made before it answers
+// are queued, like those made offline (see clientAction in list.tsx).
 
 interface Opening {
   slug: string;
-  /**
-   * What edits made meanwhile are based on: the saved copy's items, then
-   * those last sent.
-   */
-  shown: ListItemRef[];
   /** The opening request. Its answer has the visit's "new" markers. */
   fresh: Promise<ListLoaderData>;
   /** Whether `fresh` has settled, either way. */
   answered: boolean;
   /** Whether a load has already returned `fresh`. */
   claimed: boolean;
-  /** Set once edits can go straight to the server again. */
-  confirmed: boolean;
-  /** Whether edits have been sent, which makes `fresh` out of date. */
-  sent: boolean;
-  /** Edits being sent, resolving to whether the server has them all. */
-  sending: Promise<boolean> | null;
 }
 
 let opening: Opening | null = null;
@@ -97,7 +77,7 @@ export function forgetViewed(slugs: ReadonlySet<string>) {
 
 /** True while `slug` shows its saved copy, so its edits can't be sent as they are. */
 export function isShowingSavedCopy(slug: string) {
-  return opening?.slug === slug && !opening.confirmed;
+  return opening?.slug === slug;
 }
 
 /**
@@ -106,16 +86,6 @@ export function isShowingSavedCopy(slug: string) {
  */
 export function isAwaitingServer(slug: string) {
   return opening?.slug === slug && !opening.answered;
-}
-
-/** The saved items on screen, for edits to be based on. */
-export function shownItems(slug: string) {
-  return opening?.slug === slug ? opening.shown : undefined;
-}
-
-/** Edits to `slug` are based on fresh data from here on. */
-export function confirmOpening(slug: string) {
-  if (opening?.slug === slug) opening.confirmed = true;
 }
 
 /** The server's answer is on screen, markers included. */
@@ -159,23 +129,15 @@ export async function loadList(
   // Handled by whichever load claims it.
   fresh.catch(() => {});
 
-  const [saved, queued] = await Promise.all([
-    getListSnapshot<ListLoaderData>(slug),
-    listQueuedMutations(listRouteKey(slug)),
-  ]);
-  // Edits still queued from an offline session sync against fresh data.
-  if (!saved || queued.length > 0) return { ...(await fresh), fromCache: false };
+  const saved = await loadSavedCopy(slug);
+  if (!saved) return { ...(await fresh), fromCache: false };
 
   signal.throwIfAborted();
   const started: Opening = {
     slug,
-    shown: toItemRefs(saved.serverData.defaultValue.items),
     fresh,
     answered: false,
     claimed: false,
-    confirmed: false,
-    sent: false,
-    sending: null,
   };
   opening = started;
   const markAnswered = () => {
@@ -185,134 +147,31 @@ export async function loadList(
 
   // The saved markers may be from an earlier visit, which has since seen them.
   // The server's answer brings this visit's.
-  return { ...saved.serverData, newItemIds: [], fromCache: true };
+  return { ...saved, newItemIds: [] };
 }
 
-/**
- * The list route's data without the server: the saved copy with any queued
- * edits applied. The next edit is saved as what's on screen plus its own
- * change, so one missing from there would be undone by it, not just hidden.
- */
+/** The list route's data without the server, queued edits included. */
 export async function loadSavedCopy(slug: string) {
-  const [saved, queued] = await Promise.all([
-    getListSnapshot<ListLoaderData>(slug),
-    listQueuedMutations(listRouteKey(slug)),
-  ]);
-  if (!saved) return null;
-
-  const { serverData, desired } = saved;
-  const latest = queued.at(-1);
-  if (!latest) return { ...serverData, fromCache: true };
-
-  const { defaultValue } = serverData;
-  const itemsById = new Map(defaultValue.items.map((item) => [item.id, item]));
-  // Every save carries the list's colours, so the last one has the latest.
-  const fields = pairsToFormData(latest.fields);
-
-  return {
-    ...serverData,
-    defaultValue: {
-      ...defaultValue,
-      items: desired.map(({ id, value }, sortOrder) => ({
-        ...(itemsById.get(id) ?? { state: "active" as const, updatedAt: latest.queuedAt }),
-        id,
-        value,
-        sortOrder,
-      })),
-      themePrimary: String(fields.get("themePrimary") ?? "") || defaultValue.themePrimary,
-      themeSecondary: String(fields.get("themeSecondary") ?? "") || defaultValue.themeSecondary,
-    },
-    fromCache: true,
-  };
+  const saved = await getListSnapshot<ListLoaderData>(slug);
+  return saved && { ...(await withQueuedEdits(slug, saved.serverData)), fromCache: true };
 }
 
 async function refreshList(slug: string, serverLoader: () => Promise<ListLoaderData>) {
   const current = opening?.slug === slug ? opening : null;
-  if (!current) return loadAndSave(slug, serverLoader);
+  const opened = await current?.fresh.catch(() => null);
 
-  // Edits first, or this load would put back what they changed.
-  const wasSending = current.sending !== null;
-  await current.sending;
+  // Edits on their way first, so the answer has them: the opening request's
+  // won't.
+  const waited = await listSyncSettled();
 
-  if (!current.claimed && !wasSending) {
+  if (current && !current.claimed && !waited) {
     current.claimed = true;
-    return current.fresh;
+    return withQueuedEdits(slug, await current.fresh);
   }
 
-  // Newer than the opening request's answer, but only that one has the
-  // markers: it recorded the view, so nothing is new to later loads.
-  const [opened, latest] = await Promise.all([
-    current.fresh.catch(() => null),
-    loadAndSave(slug, serverLoader),
-  ]);
-  return {
-    ...latest,
-    newItemIds: [...new Set([...(opened?.newItemIds ?? []), ...latest.newItemIds])],
-  };
-}
-
-/**
- * Sends the edits queued while the saved copy was on screen, rebased onto the
- * server's answer. Not tied to the page, so leaving it doesn't strand them;
- * if this fails they stay queued, like edits made offline.
- */
-export function sendEditsToSavedCopy(slug: string): Promise<boolean> {
-  const current = opening;
-  if (current?.slug !== slug) return Promise.resolve(false);
-
-  current.sending ??= sendQueued(current).finally(() => {
-    current.sending = null;
-  });
-  return current.sending;
-}
-
-/** The list as the server has it now, without recording a view. */
-async function fetchItems(slug: string) {
-  const response = await fetch(href("/preload-lists"), { redirect: "manual" });
-  if (!response.ok) return null;
-  const lists = (await response.json()) as PreloadedList[];
-  const list = lists.find((candidate) => candidate.slug === slug);
-  return list ? toItemRefs(list.data.defaultValue.items) : null;
-}
-
-async function sendQueued(current: Opening) {
-  const { slug } = current;
-  try {
-    const opened = toItemRefs((await current.fresh).defaultValue.items);
-
-    // Again until none are left: more can be queued while a request is out.
-    while (true) {
-      const [queued, snapshot] = await Promise.all([
-        listQueuedMutations(listRouteKey(slug)),
-        getListSnapshot<ListLoaderData>(slug),
-      ]);
-      const latest = queued.at(-1);
-      if (!latest) return true;
-      if (!snapshot) return false;
-
-      // Other members may have changed the list since the last batch went.
-      const freshItems = current.sent ? await fetchItems(slug) : opened;
-      if (!freshItems) return false;
-
-      const body = pairsToFormData(latest.fields);
-      rebaseSubmission(body, {
-        baseline: snapshot.baseline,
-        desired: snapshot.desired,
-        fresh: freshItems,
-      });
-      current.sent = true;
-      const response = await fetch(latest.route, { method: "POST", body });
-      if (!isSuccessfulReplay(response)) return false;
-      // Before anything is awaited, so an edit made next is based on it.
-      current.shown = snapshot.desired;
-      await confirmListEdits(
-        slug,
-        queued.map(({ seq }) => seq),
-        snapshot.desired,
-      );
-    }
-  } catch (error) {
-    console.warn("Couldn't send edits made while the list was loading", error);
-    return false;
-  }
+  const latest = await loadAndSave(slug, serverLoader);
+  // Only the opening request's answer has the markers: it recorded the view,
+  // so nothing is new to later loads.
+  const newItemIds = [...new Set([...(opened?.newItemIds ?? []), ...latest.newItemIds])];
+  return withQueuedEdits(slug, { ...latest, newItemIds });
 }

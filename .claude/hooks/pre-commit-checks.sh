@@ -91,7 +91,7 @@ for f in "${STAGED[@]}"; do
     apps/react-router/app/components/app-style/* | apps/react-router/app/lib/app-style.ts) add_specs react-router app-style.spec.ts home.spec.ts ;;
     apps/react-router/app/components/color-scheme/* | apps/react-router/app/lib/color-scheme.ts) add_specs react-router color-scheme.spec.ts ;;
     apps/react-router/app/components/notifications/* | apps/react-router/app/lib/toast.ts) add_specs react-router notifications.spec.ts auth.spec.ts list.spec.ts ;;
-    apps/react-router/app/routes/list/*) add_specs react-router list.spec.ts delete.spec.ts config.spec.ts offline.spec.ts bin.spec.ts ;;
+    apps/react-router/app/routes/list/*) add_specs react-router list.spec.ts delete.spec.ts config.spec.ts offline.spec.ts open-list.spec.ts sync.spec.ts bin.spec.ts ;;
     apps/react-router/app/routes/delete*) add_specs react-router delete.spec.ts ;;
     apps/react-router/app/routes/auth/*) add_specs react-router auth.spec.ts ;;
     apps/react-router/app/routes/sign-ups*) add_specs react-router sign-ups.spec.ts ;;

@@ -33,7 +33,7 @@ test("shows the newest notification with a count, and clears one or all", async 
 
   // Lets the reconnect sync land, so it isn't aborted mid-request.
   async function reconnect() {
-    const syncSubmitted = page.waitForResponse(isPost(app.requests.list("shopping")));
+    const syncSubmitted = page.waitForResponse(isPost(app.requests.listReplay("shopping")));
     await context.setOffline(false);
     await syncSubmitted;
   }

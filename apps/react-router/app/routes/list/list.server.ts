@@ -192,7 +192,7 @@ export async function loader({ request, params: { list }, context }: Route.Loade
 }
 
 // Failures carry an error status as well as the message: edits sent in the
-// background (opening.client.ts) only see the response, and must stay queued.
+// background (queued-edits.client.ts) only see the response, and must stay queued.
 export async function action({ request, params: { list }, context }: Route.ActionArgs) {
   const updatedAt = Date.now();
 
@@ -203,13 +203,16 @@ export async function action({ request, params: { list }, context }: Route.Actio
   const result = v.safeParse(zList, submission.payload);
 
   if (!result.success) {
-    return {
-      lastResult: report(submission, {
-        error: {
-          issues: result.issues,
-        },
-      }),
-    };
+    return withStatus(
+      {
+        lastResult: report(submission, {
+          error: {
+            issues: result.issues,
+          },
+        }),
+      },
+      { status: 400 },
+    );
   }
 
   const supabase = context.get(supabaseContext);

@@ -1,6 +1,6 @@
 import type { SerializedFormData } from "./form-data-codec";
 import { requestToPromise, STORES, tx } from "./idb.client";
-import type { ListItemRef } from "./offline-merge";
+import { type ListItemRef, rebaseListItems } from "./offline-merge";
 
 export interface HomeSnapshot<TListItem = unknown> {
   id: "home";
@@ -16,10 +16,10 @@ export interface ListSnapshot<TLoaderData = unknown> {
   listId: string;
   /** Last successful loader payload, cached verbatim for offline reads. */
   serverData: TLoaderData;
-  /** id/value projection of serverData's items, frozen the moment we go offline. */
+  /** What the queued edits are changes to: server state, as of some load. */
   baseline: ListItemRef[];
   baselineFetchedAt: number;
-  /** Net local edits — what we'd submit right now if asked to. */
+  /** `baseline` with the queued edits applied. */
   desired: ListItemRef[];
   cachedAt: number;
 }
@@ -28,6 +28,10 @@ export type QueuedMutationKind = "list-mutate" | "create-list" | "reorder-lists"
 
 export function listRouteKey(slug: string) {
   return `list:${slug}` as const;
+}
+
+export function slugOfRouteKey(routeKey: QueuedMutation["routeKey"]) {
+  return routeKey === "home" ? null : routeKey.slice("list:".length);
 }
 
 export interface QueuedMutation {
@@ -68,11 +72,31 @@ export async function getListSnapshot<TLoaderData>(
   );
 }
 
+/** A list's saved copy and the edits to it still queued, as of one moment. */
+export async function getListEdits<TLoaderData>(slug: string) {
+  return tx([STORES.listSnapshots, STORES.mutationQueue], "readonly", async (transaction) => {
+    const [snapshot, queued] = await Promise.all([
+      requestToPromise(
+        transaction.objectStore(STORES.listSnapshots).get(slug) as IDBRequest<
+          ListSnapshot<TLoaderData> | undefined
+        >,
+      ),
+      requestToPromise(
+        transaction
+          .objectStore(STORES.mutationQueue)
+          .index("routeKey")
+          .getAll(listRouteKey(slug)) as IDBRequest<QueuedMutation[]>,
+      ),
+    ]);
+    return { snapshot, queued };
+  });
+}
+
 /**
  * Saves a list the server just sent. With nothing queued, `baseline` and
- * `desired` track it 1:1. With edits queued they're left alone: they only
- * advance once those edits have reached the server. One transaction, so an
- * edit can't be queued between the check and the write.
+ * `desired` track it 1:1. Queued edits are rebased onto it, so that `desired`
+ * has every row the page is about to show, for the next edit to change. One
+ * transaction, so an edit can't be queued between the check and the write.
  */
 export async function saveListSnapshot<TLoaderData>(
   slug: string,
@@ -95,9 +119,11 @@ export async function saveListSnapshot<TLoaderData>(
       slug,
       listId,
       serverData,
-      baseline: pending?.baseline ?? items,
-      baselineFetchedAt: pending?.baselineFetchedAt ?? now,
-      desired: pending?.desired ?? items,
+      baseline: items,
+      baselineFetchedAt: now,
+      desired: pending
+        ? rebaseListItems({ baseline: pending.baseline, desired: pending.desired, fresh: items })
+        : items,
       cachedAt: now,
     } satisfies ListSnapshot);
   });
@@ -182,16 +208,15 @@ export async function enqueueMutation(
 }
 
 /**
- * Queues an edit to a list, with the items it should end up with. `baseline`
- * is what the edit was made to, when that isn't the last list the server
- * sent; it only counts for the first edit of a run. One transaction, so a
- * load saving its result (saveListSnapshot) can't land in the middle.
+ * Queues an edit to a list: `items` is what it left of `seen`, the rows its
+ * page was based on. With others queued, only what it changed is added to
+ * them, as its page may not have shown them all. One transaction, so a load
+ * saving its result (saveListSnapshot) can't land in the middle.
  */
 export async function enqueueListEdit(
   slug: string,
   entry: Omit<QueuedMutation, "seq" | "queuedAt" | "routeKey" | "kind">,
-  desired: ListItemRef[],
-  baseline?: ListItemRef[],
+  { seen, items }: { seen: ListItemRef[] | undefined; items: ListItemRef[] },
 ): Promise<void> {
   await tx([STORES.listSnapshots, STORES.mutationQueue], "readwrite", async (transaction) => {
     const store = transaction.objectStore(STORES.listSnapshots);
@@ -202,10 +227,14 @@ export async function enqueueListEdit(
       requestToPromise(store.get(slug) as IDBRequest<ListSnapshot | undefined>),
     ]);
     if (existing) {
+      const before = seen ?? existing.desired;
       store.put({
         ...existing,
-        baseline: queued === 0 && baseline ? baseline : existing.baseline,
-        desired,
+        baseline: queued === 0 ? before : existing.baseline,
+        desired:
+          queued === 0
+            ? items
+            : rebaseListItems({ baseline: before, desired: items, fresh: existing.desired }),
       });
     }
     queue.add({ ...entry, routeKey, kind: "list-mutate", queuedAt: Date.now() });
@@ -254,14 +283,18 @@ export async function dequeueMutations(seqs: number[]): Promise<void> {
 }
 
 /**
- * Drops a list's queued edits once the server has them. Any queued since are
- * from here on based on `sent`, the items those edits ended up with, so
- * sending them doesn't apply the first ones again.
+ * Drops a list's queued edits once the server has them, and saves the list as
+ * it now is there (`serverData`, whose items are `saved`). Any queued since,
+ * as changes to what those sent ended up with (`sent`), are rebased onto it.
  */
-export async function confirmListEdits(
+export async function confirmListEdits<TLoaderData>(
   slug: string,
-  seqs: number[],
-  sent: ListItemRef[],
+  {
+    seqs,
+    sent,
+    saved,
+    serverData,
+  }: { seqs: number[]; sent: ListItemRef[]; saved: ListItemRef[]; serverData: TLoaderData },
 ): Promise<void> {
   await tx([STORES.listSnapshots, STORES.mutationQueue], "readwrite", async (transaction) => {
     const queue = transaction.objectStore(STORES.mutationQueue);
@@ -271,7 +304,27 @@ export async function confirmListEdits(
     const existing = await requestToPromise(
       store.get(slug) as IDBRequest<ListSnapshot | undefined>,
     );
-    if (existing) store.put({ ...existing, baseline: sent });
+    // Gone if the user has signed out meanwhile.
+    if (!existing) return;
+    const now = Date.now();
+    store.put({
+      ...existing,
+      serverData,
+      baseline: saved,
+      baselineFetchedAt: now,
+      desired: rebaseListItems({ baseline: sent, desired: existing.desired, fresh: saved }),
+      cachedAt: now,
+    });
+  });
+}
+
+/** Removes a list that no longer exists, with its queued edits. */
+export async function discardListEdits(slug: string): Promise<void> {
+  await tx([STORES.listSnapshots, STORES.mutationQueue], "readwrite", async (transaction) => {
+    const queue = transaction.objectStore(STORES.mutationQueue);
+    const seqs = await requestToPromise(queue.index("routeKey").getAllKeys(listRouteKey(slug)));
+    for (const seq of seqs) queue.delete(seq);
+    transaction.objectStore(STORES.listSnapshots).delete(slug);
   });
 }
 

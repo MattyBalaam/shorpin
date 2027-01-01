@@ -4,6 +4,7 @@ import {
   app,
   holdRequests,
   isGet,
+  isPost,
   login,
   queuedMutationCount,
   waitForPreloadedLists,
@@ -187,11 +188,8 @@ for (const when of ["before the server answers", "offline"] as const) {
     else await page.context().setOffline(false);
     await expect.poll(() => queuedMutationCount(page)).toBe(0);
 
-    // Still there to add on purpose, except that syncing after a
-    // reconnection empties the box.
-    if (when !== "offline") {
-      await expect(page.getByLabel("New item")).toHaveValue("Not added yet");
-    }
+    // Still there to add on purpose.
+    await expect(page.getByLabel("New item")).toHaveValue("Not added yet");
     await page.goto("/lists/shopping");
     await expect(page.getByLabel("Edit Milk")).toBeVisible();
     await expect(page.getByLabel("Edit Bread")).toHaveCount(0);
@@ -218,18 +216,15 @@ test("edits made while the first ones are being sent keep another member's chang
     const saved = new Promise<void>((resolve) => (markSaved = resolve));
     const answered = new Promise<void>((resolve) => (answer = resolve));
     let sends = 0;
-    await ownerPage.route(
-      (url) => url.pathname === "/lists/shopping",
-      async (route, request) => {
-        if (request.method() !== "POST") return route.continue();
-        sends += 1;
-        if (sends > 1) return route.continue();
-        const response = await route.fetch();
-        markSaved();
-        await answered;
-        await route.fulfill({ response });
-      },
-    );
+    await ownerPage.route(app.requests.listReplay("shopping"), async (route, request) => {
+      if (request.method() !== "POST") return route.continue();
+      sends += 1;
+      if (sends > 1) return route.continue();
+      const response = await route.fetch();
+      markSaved();
+      await answered;
+      await route.fulfill({ response });
+    });
 
     await ownerPage.getByRole("link", { name: "Shopping" }).click();
     await editItem(ownerPage, "Bread", "Rye bread");
@@ -292,11 +287,7 @@ test("an edit made before the server answers is saved even after leaving the lis
   await expect(page.getByLabel("Edit Pickles")).toBeVisible();
   await page.getByRole("link", { name: "Back to index" }).click();
 
-  const saved = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" &&
-      new URL(response.url()).pathname === "/lists/shopping",
-  );
+  const saved = page.waitForResponse(isPost(app.requests.listReplay("shopping")));
   release();
   expect((await saved).ok()).toBe(true);
 
