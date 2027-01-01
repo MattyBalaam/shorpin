@@ -188,6 +188,44 @@ export async function loadList(
   return { ...saved.serverData, newItemIds: [], fromCache: true };
 }
 
+/**
+ * The list route's data without the server: the saved copy with any queued
+ * edits applied. The next edit is saved as what's on screen plus its own
+ * change, so one missing from there would be undone by it, not just hidden.
+ */
+export async function loadSavedCopy(slug: string) {
+  const [saved, queued] = await Promise.all([
+    getListSnapshot<ListLoaderData>(slug),
+    listQueuedMutations(listRouteKey(slug)),
+  ]);
+  if (!saved) return null;
+
+  const { serverData, desired } = saved;
+  const latest = queued.at(-1);
+  if (!latest) return { ...serverData, fromCache: true };
+
+  const { defaultValue } = serverData;
+  const itemsById = new Map(defaultValue.items.map((item) => [item.id, item]));
+  // Every save carries the list's colours, so the last one has the latest.
+  const fields = pairsToFormData(latest.fields);
+
+  return {
+    ...serverData,
+    defaultValue: {
+      ...defaultValue,
+      items: desired.map(({ id, value }, sortOrder) => ({
+        ...(itemsById.get(id) ?? { state: "active" as const, updatedAt: latest.queuedAt }),
+        id,
+        value,
+        sortOrder,
+      })),
+      themePrimary: String(fields.get("themePrimary") ?? "") || defaultValue.themePrimary,
+      themeSecondary: String(fields.get("themeSecondary") ?? "") || defaultValue.themeSecondary,
+    },
+    fromCache: true,
+  };
+}
+
 async function refreshList(slug: string, serverLoader: () => Promise<ListLoaderData>) {
   const current = opening?.slug === slug ? opening : null;
   if (!current) return loadAndSave(slug, serverLoader);

@@ -105,6 +105,70 @@ test("an edit after an offline reload keeps items saved since the page was cache
   await expect(page.getByLabel("Edit Bread")).toHaveCount(0);
 });
 
+test("changes made offline survive an offline reload, and sync with those made after it", async ({
+  page,
+  context,
+  ctx,
+}) => {
+  await login(page, ctx.ownerEmail);
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => {}));
+  await page.goto("/lists/shopping");
+  await expect(page.getByLabel("Edit Milk")).toBeVisible();
+
+  await context.setOffline(true);
+  await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  await page.getByLabel("New item").fill("Jam");
+  await page.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByLabel("Edit Jam")).toBeVisible();
+  await page.getByRole("button", { name: "Delete Bread" }).click();
+  await expect.poll(() => queuedMutationCount(page)).toBe(2);
+
+  await page.reload();
+  await expect(page.getByLabel("Edit Jam")).toBeVisible();
+  await expect(page.getByLabel("Edit Bread")).toHaveCount(0);
+
+  // Based on what's on screen, so it would undo anything missing from there.
+  await page.getByRole("button", { name: "Delete Eggs" }).click();
+  await expect.poll(() => queuedMutationCount(page)).toBe(3);
+
+  await context.setOffline(false);
+  await expect.poll(() => queuedMutationCount(page)).toBe(0);
+  await page.goto("/lists/shopping");
+  await expect(page.getByLabel("Edit Jam")).toHaveCount(1);
+  await expect(page.getByLabel("Edit Milk")).toBeVisible();
+  await expect(page.getByLabel("Edit Bread")).toHaveCount(0);
+  await expect(page.getByLabel("Edit Eggs")).toHaveCount(0);
+});
+
+test("colours changed offline survive an offline reload, and sync", async ({
+  page,
+  context,
+  ctx,
+}) => {
+  await login(page, ctx.ownerEmail);
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => {}));
+  await page.goto("/lists/shopping");
+  await expect(page.getByLabel("Edit Milk")).toBeVisible();
+  const primary = page.locator('input[name="themePrimary"]');
+  const before = await primary.inputValue();
+
+  await context.setOffline(true);
+  await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Colours", exact: true }).click();
+  await page.getByRole("button", { name: "Use these colours" }).click();
+  await expect.poll(() => queuedMutationCount(page)).toBe(1);
+  const chosen = await primary.inputValue();
+  expect(chosen).not.toBe(before);
+
+  await page.reload();
+  await expect(primary).toHaveValue(chosen);
+
+  await context.setOffline(false);
+  await expect.poll(() => queuedMutationCount(page)).toBe(0);
+  await page.goto("/lists/shopping");
+  await expect(primary).toHaveValue(chosen);
+});
+
 test("an offline edit still queues successfully even when Background Sync is unavailable", async ({
   page,
   context,
