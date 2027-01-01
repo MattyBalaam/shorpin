@@ -14,6 +14,8 @@ import {
 const baseURL = `http://localhost:${process.env.APP_SERVER_PORT ?? "5174"}`;
 
 async function goOffline(page: Page) {
+  // Pages not opened yet need their code from its precache.
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => {}));
   await page.context().setOffline(true);
   await expect(page.getByText("Offline", { exact: true })).toBeVisible();
 }
