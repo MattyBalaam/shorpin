@@ -130,7 +130,7 @@ function readLoadMetrics(): Omit<LoadMetrics, "hydrated" | "scriptMs" | "taskMs"
     (entry) => new URL(entry.name).pathname.endsWith(".js"),
   );
   const sum = (key: "transferSize" | "decodedBodySize") =>
-    Math.round(scripts.reduce((total, entry) => total + entry[key], 0) / 1024);
+    Math.round(scripts.reduce((total, entry) => total + entry[key], 0) / 1_024);
   return {
     ttfb: nav.responseStart,
     fcp,
@@ -157,8 +157,8 @@ async function throttle(page: Page) {
   await cdp.send("Network.emulateNetworkConditions", {
     offline: false,
     latency: 150,
-    downloadThroughput: (1.6 * 1024 * 1024) / 8,
-    uploadThroughput: (750 * 1024) / 8,
+    downloadThroughput: (1.6 * 1_024 * 1_024) / 8,
+    uploadThroughput: (750 * 1_024) / 8,
   });
 }
 
@@ -245,7 +245,7 @@ async function measureLoad(page: Page, url: string, path: string): Promise<LoadM
   await page.goto(url, { waitUntil: "load" });
   await waitForHydration(page, path);
   // LCP and layout shifts can still arrive just after hydration.
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(1_500);
   const metrics = await page.evaluate(readLoadMetrics);
   const counters = new Map(
     (await cdp.send("Performance.getMetrics")).metrics.map(({ name, value }) => [name, value]),
@@ -254,8 +254,8 @@ async function measureLoad(page: Page, url: string, path: string): Promise<LoadM
   return {
     ...metrics,
     hydrated: metrics.hydrated ?? Number.NaN,
-    scriptMs: (counters.get("ScriptDuration") ?? Number.NaN) * 1000,
-    taskMs: (counters.get("TaskDuration") ?? Number.NaN) * 1000,
+    scriptMs: (counters.get("ScriptDuration") ?? Number.NaN) * 1_000,
+    taskMs: (counters.get("TaskDuration") ?? Number.NaN) * 1_000,
   };
 }
 

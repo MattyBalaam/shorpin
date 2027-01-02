@@ -3,7 +3,7 @@ import { Form } from "react-router";
 import { Modal } from "~/components/modal/modal";
 import * as clickableStyles from "~/components/shared/clickable-element.css";
 import { isNetworkOrServerError } from "~/lib/network-error";
-import { toast } from "~/lib/toast";
+import { OFFLINE_NOTIFICATION, toast } from "~/lib/toast";
 import { withStaleVersionRetry } from "~/lib/version-guard.client";
 import { APP_STYLE_ATTRIBUTE, appStyles, type AppStyle, INHERIT_APP_STYLE } from "~/lib/app-style";
 import * as styles from "./style-picker.css";
@@ -104,6 +104,6 @@ export async function saveStyleOnline<T>(serverAction: () => Promise<T>): Promis
       if (!isNetworkOrServerError(error)) throw error;
     }
   }
-  toast.error("You're offline - connect to change the style");
+  toast.error("You're offline - connect to change the style", { id: OFFLINE_NOTIFICATION });
   return null;
 }

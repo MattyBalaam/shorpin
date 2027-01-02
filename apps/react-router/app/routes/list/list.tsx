@@ -12,7 +12,6 @@ import {
   isRouteErrorResponse,
   Outlet,
   type ShouldRevalidateFunctionArgs,
-  useFetcher,
   useNavigation,
   useRevalidator,
   useRouteError,
@@ -30,40 +29,32 @@ import { formDataToPairs } from "~/lib/form-data-codec";
 import { groupByTag, listTags, withPickedTag } from "~/lib/item-tag";
 import { isNetworkOrServerError } from "~/lib/network-error";
 import { toItemRefs } from "~/lib/offline-merge";
-import {
-  dequeueMutations,
-  enqueueListEdit,
-  getListSnapshot,
-  listQueuedMutations,
-  listRouteKey,
-} from "~/lib/offline-store.client";
+import { enqueueListEdit, getListEdits } from "~/lib/offline-store.client";
+import { useListChanges } from "~/lib/use-list-changes";
 import { withStaleVersionRetry } from "~/lib/version-guard.client";
 import type { Route } from "./+types/list";
 import type { BinOutletContext } from "./bin";
 import { addsNewItem, zList } from "./data";
 import type { ListLoaderData } from "./list.server";
 import {
-  confirmOpening,
   finishOpening,
   isAwaitingServer,
   isShowingSavedCopy,
   loadList,
   loadSavedCopy,
   markListShown,
-  sendEditsToSavedCopy,
-  shownItems,
+  openingAnswered,
 } from "./opening.client";
-import { rebaseSubmission } from "./rebase-submission";
+import { syncLists } from "./sync.client";
 
 export { action, loader } from "./list.server";
 
-import { toast } from "~/lib/toast";
+import { OFFLINE_NOTIFICATION, toast } from "~/lib/toast";
 
 export async function clientLoader({ params, request, serverLoader }: Route.ClientLoaderArgs) {
   const slug = params.list;
 
-  // Cached fallbacks are flagged so reconnect sync never mistakes them for
-  // fresh server state (see performRebaseSync).
+  // Flagged, so the page knows the server hasn't answered yet.
   if (!navigator.onLine) {
     const cached = await loadSavedCopy(slug);
     if (cached) return cached;
@@ -88,15 +79,15 @@ export async function clientLoader({ params, request, serverLoader }: Route.Clie
 clientLoader.hydrate = true as const;
 
 /**
- * Queues an edit that can't go to the server as it is: there's no connection,
- * or the list on screen is a saved copy the server hasn't confirmed yet
- * (`savedCopy`), when it's sent as soon as it has.
+ * Queues an edit that can't go to the server as it is, for sync.client.ts to
+ * send: there's no connection, the list on screen is a saved copy the server
+ * hasn't confirmed yet, or there are edits before it still to send.
  */
 async function queueEdit(
   slug: string,
   route: string,
   formData: FormData,
-  { savedCopy }: { savedCopy: boolean },
+  { offline }: { offline: boolean },
 ) {
   const submission = parseSubmission(formData);
 
@@ -108,8 +99,8 @@ async function queueEdit(
     };
   }
 
-  const cached = await getListSnapshot<ListLoaderData>(slug);
-  if (!cached) {
+  const { snapshot } = await getListEdits<ListLoaderData>(slug);
+  if (!snapshot) {
     // No cached snapshot to offline-edit against — surface the original
     // connectivity failure rather than fabricate state we don't have.
     throw new Response("Service unavailable", { status: 503 });
@@ -129,6 +120,17 @@ async function queueEdit(
     });
   }
 
+  // The form always carries the list's colours. Kept only if this changed
+  // them, or sending it later would undo another member's choice.
+  const { themePrimary, themeSecondary } = snapshot.serverData.defaultValue;
+  if (
+    formData.get("themePrimary") === (themePrimary ?? "") &&
+    formData.get("themeSecondary") === (themeSecondary ?? "")
+  ) {
+    formData.delete("themePrimary");
+    formData.delete("themeSecondary");
+  }
+
   await enqueueListEdit(
     slug,
     {
@@ -136,18 +138,18 @@ async function queueEdit(
       fields: formDataToPairs(formData),
       clientId: String(formData.get("clientId") ?? ""),
     },
-    currentItems,
-    shownItems(slug),
+    { seen: result.output.seen, items: currentItems },
   );
 
-  if (savedCopy) {
-    void sendEditsToSavedCopy(slug);
-  } else {
-    toast.info("You're offline - changes saved locally");
-  }
+  if (offline) toast.info("You're offline - changes saved locally", { id: OFFLINE_NOTIFICATION });
+  // Once the list has been opened: an answer on its way won't have this edit,
+  // so sending it now would mean loading the list again.
+  void openingAnswered().then(syncLists);
 
   return {
-    queued: savedCopy ? ("until-loaded" as const) : ("offline" as const),
+    // The rows the form now holds (see `seen`): the next edit is a change to
+    // these, as this one is already queued.
+    items: toItemRefs(currentItems),
     lastResult: report(submission, {
       reset: toAdd,
       targetValue: {
@@ -159,13 +161,6 @@ async function queueEdit(
   };
 }
 
-// Names the queued edits a submission carries (see performRebaseSync). The
-// server ignores it.
-const SYNCED_SEQ = "syncedSeq";
-
-// Sends of queued edits the server may refuse before the page stops trying.
-const MAX_REJECTED_SYNCS = 5;
-
 export async function clientAction({ params, request, serverAction }: Route.ClientActionArgs) {
   const slug = params.list;
 
@@ -175,31 +170,23 @@ export async function clientAction({ params, request, serverAction }: Route.Clie
   // From a clone, because serverAction consumes the original body.
   const formData = await request.clone().formData();
 
-  if (offline) return queueEdit(slug, request.url, formData, { savedCopy: false });
-  if (savedCopy) return queueEdit(slug, request.url, formData, { savedCopy: true });
+  if (offline) return queueEdit(slug, request.url, formData, { offline: true });
+  // Behind any still queued, or those would be sent after it and undo it.
+  if (savedCopy || (await getListEdits(slug)).queued.length > 0) {
+    return queueEdit(slug, request.url, formData, { offline: false });
+  }
 
   // navigator.onLine lags a dropped connection by seconds on mobile, so a
   // request can still fail with the browser reporting online. Fall back to
   // queueing (below) instead of hitting the error boundary. Safe even if the
-  // server did apply the request and only the response was lost: the reconnect
-  // sync rebases rather than replays, and adds carry a stable id.
-  const syncedSeqs = formData.getAll(SYNCED_SEQ).map(Number);
+  // server did apply the request and only the response was lost: queued edits
+  // are rebased rather than replayed, and adds carry a stable id.
 
   try {
-    const result = await withStaleVersionRetry(serverAction);
-    // Only here is it certain that the server has answered: a redirect (a
-    // stale session's, to /login) or an aborted request throws instead. The
-    // component can't tell: submit() resolves for both, and early if another
-    // navigation or refresh interrupts it.
-    if (syncedSeqs.length > 0) {
-      // A failed save is returned, not thrown, whatever its status.
-      if (result.lastResult.error) return { ...result, queued: "rejected" as const };
-      await dequeueMutations(syncedSeqs);
-    }
-    return result;
+    return await withStaleVersionRetry(serverAction);
   } catch (error) {
     if (!isNetworkOrServerError(error)) throw error;
-    return queueEdit(slug, request.url, formData, { savedCopy: false });
+    return queueEdit(slug, request.url, formData, { offline: true });
   }
 }
 
@@ -305,44 +292,7 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
   const submit = useSubmit();
   const formRef = useRef<HTMLFormElement>(null);
 
-  // Fetches fresh server state independently of this route's own loader, so
-  // reconnect sync can rebase queued offline edits (see the effect below,
-  // defined after useForm) without disturbing what's currently on screen.
-  const syncFetcher = useFetcher<typeof clientLoader>();
-
-  // Kicks off the fresh-data fetch when there's a queued edit to rebase —
-  // the actual rebase-and-resubmit happens once syncFetcher resolves, in
-  // the effect below. Wrapped in useEffectEvent so it can be triggered both
-  // by a genuine offline→online transition (the common case, via onOnline)
-  // and once on mount (covers a queue left behind by a stale-session
-  // redirect mid-sync — see performRebaseSync's route check below — where
-  // no further online/offline transition occurs once the user
-  // re-authenticates and comes back).
-  const syncIfPending = useEffectEvent(async () => {
-    const queued = await listQueuedMutations(listRouteKey(slug));
-    if (queued.length === 0) return;
-
-    // Backoff retries (see retrySyncLater) come back through here too —
-    // only announce the first attempt.
-    const { attempt, rejected } = syncRetryRef.current;
-    if (attempt === 0 && rejected === 0) toast.success("Back online - syncing changes");
-    syncRequestedRef.current = true;
-    syncFetcher.load(window.location.pathname);
-  });
-
-  const isOnline = useIsOnline({
-    onOnline: () => {
-      syncRetryRef.current.rejected = 0;
-      void syncIfPending();
-    },
-  });
-
-  useEffect(() => {
-    if (isOnline) void syncIfPending();
-    // Mount-only: retries whatever's already queued, regardless of how it
-    // got left there. Online/offline transitions are covered by onOnline
-    // above.
-  }, []);
+  const isOnline = useIsOnline();
 
   const refreshOnceOpened = useRef(false);
 
@@ -358,22 +308,13 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
     revalidate();
   });
 
-  // Event response, separated from the subscription so the channel's lifetime
-  // depends only on listId — reacting to a message shouldn't be reactive to
-  // clientId/revalidate identity.
-  const onBroadcastChanged = useEffectEvent((payload: { clientId?: string | null }) => {
-    if (payload.clientId !== clientId) {
+  useListChanges(loaderData.listId ? [loaderData.listId] : [], {
+    onChanged(change) {
+      if (change.clientId === clientId) return;
       toast.info("List updated by another user");
       refresh();
-    }
-  });
-
-  // Broadcasts sent while this page couldn't receive them (a backgrounded or
-  // suspended tab, a dropped socket) are never redelivered, so the list on
-  // screen can silently miss other devices' changes. Refetch whenever we may
-  // have missed something.
-  const refreshFromServer = useEffectEvent(() => {
-    if (navigator.onLine) refresh();
+    },
+    onMissed: refresh,
   });
 
   // Opened from its saved copy: load what the server is already sending.
@@ -401,67 +342,6 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
     [loaderData, fromCache, slug],
   );
 
-  useEffect(function refreshOnResume() {
-    const controller = new AbortController();
-    const { signal } = controller;
-
-    document.addEventListener(
-      "visibilitychange",
-      () => {
-        if (document.visibilityState === "visible") refreshFromServer();
-      },
-      { signal },
-    );
-    // Restored from the back/forward cache: no visibilitychange, no loader.
-    window.addEventListener(
-      "pageshow",
-      (event) => {
-        if (event.persisted) refreshFromServer();
-      },
-      { signal },
-    );
-
-    return () => controller.abort();
-  }, []);
-
-  // Subscribe to broadcast for real-time updates
-  useEffect(
-    function subscribeToBroadcast() {
-      const listId = loaderData.listId;
-      if (!listId) return;
-
-      let cancelled = false;
-      let cleanup: (() => void) | undefined;
-
-      import("~/lib/supabase.client")
-        .then(({ realtimeClient }) => {
-          if (cancelled) return;
-
-          // SUBSCRIBED fires on the first join and again each time the
-          // channel rejoins after a dropped connection. Anything broadcast
-          // before then was missed, including between the loader's fetch
-          // and this lazily-loaded channel's first join, so refetch each time.
-          const channel = realtimeClient
-            .channel(`list-${listId}`)
-            .on("broadcast", { event: "changed" }, ({ payload }) => onBroadcastChanged(payload))
-            .subscribe((status) => {
-              if (status === "SUBSCRIBED") refreshFromServer();
-            });
-
-          cleanup = () => realtimeClient.removeChannel(channel);
-        })
-        .catch((error) => {
-          console.error("Failed to load Supabase realtime client:", error);
-        });
-
-      return () => {
-        cancelled = true;
-        cleanup?.();
-      };
-    },
-    [loaderData.listId],
-  );
-
   const { form, fields, intent } = useForm(zList, {
     defaultValue,
     lastResult,
@@ -480,104 +360,6 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
       void submit(addData, { method: "POST" });
     },
   });
-
-  // Once the independent fresh-data fetch above resolves, rebase our queued
-  // offline edits onto it and resubmit as a single, collapsed submission —
-  // see rebaseSubmission for how, and rebaseListItems for why we can't just
-  // replay the stale snapshot(s).
-  // Resilient to flapping connectivity: if the fetch fails, clientLoader
-  // falls back to cached data, which is never rebased onto (see below) — the
-  // sync retries until it gets genuinely fresh data. If the resubmission
-  // itself goes out offline, clientAction re-queues it for the next reconnect.
-  //
-  // Guarded against re-entrancy: React Router revalidates every active
-  // fetcher (including syncFetcher) after any action submission, so our own
-  // resubmission below re-fires the effect that calls this function again —
-  // syncInFlightRef ignores that re-entrant call rather than racing a second
-  // rebase against the queue before the first one has dequeued it.
-  //
-  // For the same reason it only runs when syncIfPending asked for it: edits the
-  // server refused are still queued when that revalidation lands, and would be
-  // sent again at once, forever, rather than after retrySyncLater's delay.
-  const syncInFlightRef = useRef(false);
-  const syncRequestedRef = useRef(false);
-  // `attempt` counts failed fetches, `rejected` saves the server refused.
-  const syncRetryRef = useRef({ attempt: 0, rejected: 0, timer: 0 });
-
-  useEffect(() => () => window.clearTimeout(syncRetryRef.current.timer), []);
-
-  /** Starts the sync again, waiting longer after each failure. */
-  const retrySyncLater = useEffectEvent((failures: number) => {
-    const retry = syncRetryRef.current;
-    window.clearTimeout(retry.timer);
-    const delay = Math.min(1000 * 2 ** failures, 30_000);
-    retry.timer = window.setTimeout(() => {
-      if (navigator.onLine) void syncIfPending();
-    }, delay);
-  });
-
-  const performRebaseSync = useEffectEvent(
-    async (freshData: ListLoaderData & { fromCache: boolean }) => {
-      if (syncInFlightRef.current || !syncRequestedRef.current) return;
-      syncRequestedRef.current = false;
-
-      // The fetch can fail just after reconnecting (the connection is still
-      // settling) while the submit a moment later succeeds. clientLoader then
-      // hands back the cached list, and rebasing onto that would submit a
-      // snapshot that undoes other devices' edits and reorders made
-      // meanwhile. Retry with backoff instead.
-      if (freshData.fromCache) {
-        retrySyncLater(syncRetryRef.current.attempt++);
-        return;
-      }
-      syncRetryRef.current.attempt = 0;
-
-      syncInFlightRef.current = true;
-
-      try {
-        const routeKey = listRouteKey(slug);
-        const queued = await listQueuedMutations(routeKey);
-        if (queued.length === 0) return;
-
-        const cached = await getListSnapshot<ListLoaderData>(slug);
-        const baseline = cached?.baseline ?? [];
-        const desired = cached?.desired ?? baseline;
-        const freshItems = toItemRefs(freshData.defaultValue.items);
-
-        if (!formRef.current) return;
-
-        // Built from the rebased items rather than read back from the form
-        // after updating it: this runs from an effect, where there's no
-        // reliable moment by which React has rendered the update.
-        const syncData = new FormData(formRef.current);
-        const rebased = rebaseSubmission(syncData, { baseline, desired, fresh: freshItems });
-        intent.update({ name: fields.items.name, value: rebased });
-
-        // Based on fresh data, so clientAction can send it.
-        confirmOpening(slug);
-
-        // clientAction drops these from the queue once the server has them.
-        for (const { seq } of queued) syncData.append(SYNCED_SEQ, String(seq));
-
-        try {
-          await submit(syncData, { method: "POST" });
-        } catch (error) {
-          console.error("Error syncing offline edits", error);
-        }
-      } finally {
-        syncInFlightRef.current = false;
-      }
-    },
-  );
-
-  useEffect(
-    function replayRebasedOfflineEdits() {
-      if (syncFetcher.state === "idle" && syncFetcher.data) {
-        void performRebaseSync(syncFetcher.data);
-      }
-    },
-    [syncFetcher.state, syncFetcher.data],
-  );
 
   const itemsKey = defaultValue.items.map((i) => `${i.id}:${i.value}`).join(",");
 
@@ -613,47 +395,13 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
   });
 
   // Note: deliberately NOT reactive to isOnline — on reconnect, defaultValue is
-  // stale (revalidation is blocked offline); the reconnect listener's fetch →
-  // revalidate path delivers fresh items, which re-fires this via itemsKey.
+  // stale (revalidation is blocked offline); the refresh after syncing (see
+  // ListSync) delivers fresh items, which re-fires this via itemsKey.
   useEffect(
     function updateFormWithNewValues() {
       applyServerItems();
     },
     [itemsKey],
-  );
-
-  // An edit queued because its request failed while navigator.onLine still
-  // said online (see clientAction) gets no offline→online transition to
-  // trigger the sync, so start it here; performRebaseSync backs off until
-  // the server is reachable again.
-  useEffect(
-    function syncFallbackQueuedEdit() {
-      if (!actionData) return;
-      if (!("queued" in actionData)) {
-        // Saves are getting through again.
-        if (!actionData.lastResult.error) syncRetryRef.current.rejected = 0;
-        return;
-      }
-      if (actionData.queued === "rejected") {
-        const retry = syncRetryRef.current;
-        retry.rejected += 1;
-        // It may never succeed, so stop in the end. The edits stay queued for
-        // the next reconnect, or the next time the list is opened.
-        if (retry.rejected < MAX_REJECTED_SYNCS) retrySyncLater(retry.rejected - 1);
-        else toast.error("Couldn't save your changes - they're kept on this device for now");
-        return;
-      }
-      if (!navigator.onLine) return;
-      if (actionData.queued === "offline") {
-        void syncIfPending();
-        return;
-      }
-      // Already being sent (see queueEdit); only needs help if that fails.
-      void sendEditsToSavedCopy(slug).then((sent) => {
-        if (!sent) void syncIfPending();
-      });
-    },
-    [actionData],
   );
 
   // Bookkeeping runs after the sync effect in the same commit, so the

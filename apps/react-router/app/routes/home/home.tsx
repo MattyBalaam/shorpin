@@ -1,5 +1,5 @@
 import { useForm } from "@conform-to/react/future";
-import { Suspense, use, useEffect, useEffectEvent } from "react";
+import { Suspense, use, useEffect, useEffectEvent, useState } from "react";
 import {
   href,
   type MetaFunction,
@@ -8,8 +8,9 @@ import {
   useRevalidator,
   useRouteError,
   useSubmit,
+  useNavigation,
 } from "react-router";
-import { toast } from "~/lib/toast";
+import { dismissNotification, OFFLINE_NOTIFICATION, toast } from "~/lib/toast";
 
 import { Actions } from "~/components/actions/actions";
 import { Link } from "~/components/link/link";
@@ -25,10 +26,11 @@ import { StartupStatus } from "~/components/startup-status/startup-status";
 import { VisuallyHidden } from "~/components/visually-hidden/visually-hidden";
 import { sendHomeQueue } from "~/lib/home-queue.client";
 import { listQueuedMutations } from "~/lib/offline-store.client";
+import { useListChanges } from "~/lib/use-list-changes";
 
 import type { Route } from "./+types/home";
 import * as styles from "./home.css";
-import { zCreate } from "./home.schema";
+import { type ListItem, zCreate } from "./home.schema";
 
 export { action, loader } from "./home.server";
 export { clientAction } from "./client-action";
@@ -94,6 +96,43 @@ function PreloadLists({
   return null;
 }
 
+/** Every list joins its channel at about the same time: one refresh will do. */
+const REFRESH_DELAY_MS = 250;
+
+/** Refreshes the counts when a list's items change, here or anywhere else. */
+function LiveCounts({ listsPromise }: { listsPromise: Promise<ListItem[]> }) {
+  const lists = use(listsPromise);
+  const { revalidate } = useRevalidator();
+  // Refreshing restarts a navigation that's under way. Opening a list records
+  // the view, so asking for it twice would lose which of its items are new.
+  const isIdle = useNavigation().state === "idle";
+  const [isOutdated, setIsOutdated] = useState(false);
+
+  const refresh = useEffectEvent(() => {
+    setIsOutdated(false);
+    void revalidate();
+  });
+
+  useEffect(
+    function refreshSoon() {
+      if (!isOutdated || !isIdle) return;
+      const timer = setTimeout(() => refresh(), REFRESH_DELAY_MS);
+      return () => clearTimeout(timer);
+    },
+    [isOutdated, isIdle],
+  );
+
+  const markOutdated = () => setIsOutdated(true);
+
+  useListChanges(
+    // One created offline doesn't exist anywhere else yet.
+    lists.filter(({ pending }) => !pending).map(({ id }) => id),
+    { onChanged: markOutdated, onMissed: markOutdated },
+  );
+
+  return null;
+}
+
 export default function Index({ loaderData, actionData }: Route.ComponentProps) {
   const submit = useSubmit();
   const { form, fields } = useForm(zCreate, {
@@ -127,7 +166,10 @@ export default function Index({ loaderData, actionData }: Route.ComponentProps) 
 
     toast.success("Back online - syncing changes");
 
-    if (await sendHomeQueue()) revalidate();
+    if (await sendHomeQueue()) {
+      dismissNotification(OFFLINE_NOTIFICATION);
+      revalidate();
+    }
   });
 
   const isOnline = useIsOnline({
@@ -154,6 +196,7 @@ export default function Index({ loaderData, actionData }: Route.ComponentProps) 
               updatedKeyPromise={loaderData.updatedKey}
               revalidatePromise={loaderData.revalidatePromise}
             />
+            <LiveCounts listsPromise={loaderData.lists} />
             <PendingSignUps countPromise={loaderData.waitlistCount} />
           </Suspense>,
           <RouterForm key="sign-out" method="POST" action={href("/logout")}>

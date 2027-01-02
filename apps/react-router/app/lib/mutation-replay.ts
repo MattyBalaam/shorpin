@@ -1,6 +1,6 @@
 // Shared by the code that replays queued mutations with a raw fetch() rather
 // than going through React Router: home-queue.client.ts (in the page and in
-// the service worker) and routes/list/opening.client.ts.
+// the service worker) and routes/list/queued-edits.client.ts.
 
 // Where supabaseMiddleware sends a request when the session is stale and
 // can't be refreshed (see app/lib/supabase.middleware.ts). Not every

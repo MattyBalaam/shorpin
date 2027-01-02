@@ -155,6 +155,30 @@ export async function waitForPreloadedLists(page: Page, count: number) {
     .toBe(count);
 }
 
+/** Waits until the offline store's copy of some list has an item `value`. */
+export async function waitForSavedItem(page: Page, value: string) {
+  await expect
+    .poll(() =>
+      page.evaluate(
+        ({ database, store }) =>
+          new Promise<string>((resolve, reject) => {
+            const open = indexedDB.open(database);
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+              const records = open.result.transaction(store).objectStore(store).getAll();
+              records.onerror = () => reject(records.error);
+              records.onsuccess = () => {
+                open.result.close();
+                resolve(JSON.stringify(records.result));
+              };
+            };
+          }),
+        app.offlineLists,
+      ),
+    )
+    .toContain(JSON.stringify(value));
+}
+
 /**
  * Reset the mock DB to its initial seed state for the given test context.
  * Only data belonging to ctx's users is cleared and re-seeded, so parallel

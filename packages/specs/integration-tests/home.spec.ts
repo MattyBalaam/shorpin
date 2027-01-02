@@ -76,7 +76,7 @@ test("owner can create a list while offline, synced on reconnect", async ({
   // consistent with resource contention rather than a functional issue —
   // it's instant and 100% reliable in isolation.
   await expect(page.getByText("Camping (pending", { exact: false })).toBeVisible({
-    timeout: 10000,
+    timeout: 10_000,
   });
   await expect(page.getByRole("link", { name: "Camping" })).toHaveCount(0);
 
@@ -91,7 +91,7 @@ test("owner can create a list while offline, synced on reconnect", async ({
   // post-sync revalidate() lands — checked without reloading, since a
   // reload can race and abort that still-in-flight revalidate/cache-write
   // (the JS context survives here, so it always gets to finish).
-  await expect(page.getByRole("link", { name: "Camping" })).toBeVisible({ timeout: 10000 });
+  await expect(page.getByRole("link", { name: "Camping" })).toBeVisible({ timeout: 10_000 });
 });
 
 test("a stale-session redirect during reconnect sync doesn't drop a queued list, and it flushes once retried", async ({
@@ -105,7 +105,7 @@ test("a stale-session redirect during reconnect sync doesn't drop a queued list,
   await page.getByLabel("New list").fill("Camping");
   await page.getByRole("button", { name: "Add" }).click();
   await expect(page.getByText("Camping (pending", { exact: false })).toBeVisible({
-    timeout: 10000,
+    timeout: 10_000,
   });
 
   // A stale session's redirect arrives as a genuine 302. A replay that
@@ -138,7 +138,7 @@ test("a stale-session redirect during reconnect sync doesn't drop a queued list,
   // No further online/offline transition occurs here — only the mount-time
   // retry (not just onOnline) can pick this queued entry back up.
   await page.reload();
-  await expect(page.getByRole("link", { name: "Camping" })).toBeVisible({ timeout: 10000 });
+  await expect(page.getByRole("link", { name: "Camping" })).toBeVisible({ timeout: 10_000 });
 });
 
 test("a list created offline stays pending if the server fails to create it", async ({
@@ -180,14 +180,14 @@ test("a list created offline is created once with home open in two tabs", async 
   await page.getByLabel("New list").fill("Camping");
   await page.getByRole("button", { name: "Add" }).click();
   await expect(page.getByText("Camping (pending", { exact: false })).toBeVisible({
-    timeout: 10000,
+    timeout: 10_000,
   });
 
   // Both tabs send the same queue. Each shows the list once it's done.
   await context.setOffline(false);
   for (const tab of [page, otherTab]) {
     await expect(tab.getByRole("link", { name: "Camping" }).first()).toBeVisible({
-      timeout: 10000,
+      timeout: 10_000,
     });
   }
 
@@ -215,7 +215,7 @@ test.describe("with a connection that fails before the browser notices", () => {
 
     await page.unroute(app.requests.home);
     await page.reload();
-    await expect(page.getByRole("link", { name: "Camping" })).toHaveCount(1, { timeout: 10000 });
+    await expect(page.getByRole("link", { name: "Camping" })).toHaveCount(1, { timeout: 10_000 });
     expect(await queuedMutationCount(page)).toBe(0);
   });
 
@@ -234,7 +234,7 @@ test.describe("with a connection that fails before the browser notices", () => {
 
     await page.unroute(app.requests.home);
     await page.reload();
-    await expect(page.getByRole("link", { name: "Camping" })).toHaveCount(1, { timeout: 10000 });
+    await expect(page.getByRole("link", { name: "Camping" })).toHaveCount(1, { timeout: 10_000 });
     await expect.poll(() => queuedMutationCount(page)).toBe(0);
 
     await page.reload();

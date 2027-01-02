@@ -66,7 +66,7 @@ async function handleRequest(
   const body = await renderToReadableStream(
     <ServerRouter context={routerContext} url={request.url} />,
     {
-      signal: AbortSignal.timeout(streamTimeout + 1000),
+      signal: AbortSignal.timeout(streamTimeout + 1_000),
       // React sends a Suspense boundary that has already finished rendering
       // after its fallback ("outlining") once the page passes this many
       // bytes (12,800 by default), and swaps it in with an inline script. A

@@ -112,7 +112,11 @@ export const handlers = [
         ...l,
         list_items: listItems
           .findMany((q) => q.where({ list_id: l.id }))
-          .map((item) => ({ updated_at: item.updated_at, state: item.state })),
+          .map((item) => ({
+            updated_at: item.updated_at,
+            updated_by: item.updated_by ?? null,
+            state: item.state,
+          })),
       })),
     );
   }),

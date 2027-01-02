@@ -4,6 +4,7 @@ import {
   app,
   holdRequests,
   isGet,
+  isPost,
   login,
   queuedMutationCount,
   waitForPreloadedLists,
@@ -129,6 +130,8 @@ test("edits made before the server answers keep another member's changes", async
   try {
     const ownerPage = await ownerContext.newPage();
     const collabPage = await collabContext.newPage();
+    // Home would hear of the change and save the list again.
+    await ownerPage.routeWebSocket(/\/realtime\//, () => {});
     await loginWithSavedLists(ownerPage, ctx.ownerEmail, 2);
     await login(collabPage, ctx.collabEmail);
 
@@ -187,11 +190,8 @@ for (const when of ["before the server answers", "offline"] as const) {
     else await page.context().setOffline(false);
     await expect.poll(() => queuedMutationCount(page)).toBe(0);
 
-    // Still there to add on purpose, except that syncing after a
-    // reconnection empties the box.
-    if (when !== "offline") {
-      await expect(page.getByLabel("New item")).toHaveValue("Not added yet");
-    }
+    // Still there to add on purpose.
+    await expect(page.getByLabel("New item")).toHaveValue("Not added yet");
     await page.goto("/lists/shopping");
     await expect(page.getByLabel("Edit Milk")).toBeVisible();
     await expect(page.getByLabel("Edit Bread")).toHaveCount(0);
@@ -218,18 +218,15 @@ test("edits made while the first ones are being sent keep another member's chang
     const saved = new Promise<void>((resolve) => (markSaved = resolve));
     const answered = new Promise<void>((resolve) => (answer = resolve));
     let sends = 0;
-    await ownerPage.route(
-      (url) => url.pathname === "/lists/shopping",
-      async (route, request) => {
-        if (request.method() !== "POST") return route.continue();
-        sends += 1;
-        if (sends > 1) return route.continue();
-        const response = await route.fetch();
-        markSaved();
-        await answered;
-        await route.fulfill({ response });
-      },
-    );
+    await ownerPage.route(app.requests.listReplay("shopping"), async (route, request) => {
+      if (request.method() !== "POST") return route.continue();
+      sends += 1;
+      if (sends > 1) return route.continue();
+      const response = await route.fetch();
+      markSaved();
+      await answered;
+      await route.fulfill({ response });
+    });
 
     await ownerPage.getByRole("link", { name: "Shopping" }).click();
     await editItem(ownerPage, "Bread", "Rye bread");
@@ -256,6 +253,61 @@ test("edits made while the first ones are being sent keep another member's chang
         await expect(page.getByLabel(`Edit ${item}`, { exact: true })).toHaveCount(1);
       }
     }
+  } finally {
+    await ownerContext.close();
+    await collabContext.close();
+  }
+});
+
+test("a change heard while a list is opening doesn't lose its new markers", async ({
+  browser,
+  ctx,
+}) => {
+  const ownerContext = await browser.newContext({ baseURL });
+  const collabContext = await browser.newContext({ baseURL });
+  try {
+    const ownerPage = await ownerContext.newPage();
+    const collabPage = await collabContext.newPage();
+    await login(collabPage, ctx.collabEmail);
+    await collabPage.goto("/lists/shopping");
+
+    // Without a saved copy, home stays until the server answers.
+    await ownerPage.route(app.requests.listPreload, (route) => route.abort());
+    const heard = new Promise<void>((resolve) => {
+      void ownerPage.routeWebSocket(/\/realtime\//, (ws) => {
+        ws.connectToServer().onMessage((message) => {
+          ws.send(message);
+          if (String(message).includes('"changed"')) resolve();
+        });
+      });
+    });
+    await login(ownerPage, ctx.ownerEmail);
+    // Joined, and refreshed for it.
+    await ownerPage.waitForTimeout(1_000);
+
+    // The server records the view, but its answer is held back.
+    let markViewed!: () => void;
+    let answer!: () => void;
+    const viewed = new Promise<void>((resolve) => (markViewed = resolve));
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    await ownerPage.route(shoppingData, async (route) => {
+      const response = await route.fetch();
+      markViewed();
+      await answered;
+      await route.fulfill({ response }).catch(() => {});
+    });
+    await ownerPage.getByRole("link", { name: "Shopping" }).click();
+    await viewed;
+
+    await addItem(collabPage, "Margarine");
+    await heard;
+    // Longer than home waits before refreshing.
+    await ownerPage.waitForTimeout(500);
+    answer();
+    // Not just Margarine, which a second request would still call new.
+    await expect(
+      ownerPage.locator('[data-new="true"]').filter({ has: ownerPage.getByLabel("Edit Milk") }),
+    ).toHaveCount(1);
   } finally {
     await ownerContext.close();
     await collabContext.close();
@@ -292,11 +344,7 @@ test("an edit made before the server answers is saved even after leaving the lis
   await expect(page.getByLabel("Edit Pickles")).toBeVisible();
   await page.getByRole("link", { name: "Back to index" }).click();
 
-  const saved = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" &&
-      new URL(response.url()).pathname === "/lists/shopping",
-  );
+  const saved = page.waitForResponse(isPost(app.requests.listReplay("shopping")));
   release();
   expect((await saved).ok()).toBe(true);
 

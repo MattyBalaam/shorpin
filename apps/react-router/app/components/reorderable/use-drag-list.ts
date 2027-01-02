@@ -13,7 +13,7 @@ const VELOCITY_WINDOW_MS = 100;
 const DISMISS_DURATION_MS = 200;
 // A queued layout snapshot that never saw a matching commit is discarded
 // rather than animating some later, unrelated change from stale positions.
-const SNAPSHOT_TTL_MS = 1000;
+const SNAPSHOT_TTL_MS = 1_000;
 const FLIP_ANIMATION_ID = "drag-list-flip";
 const ITEM_SELECTOR = ":scope > [data-reorder-id]";
 
@@ -22,14 +22,14 @@ const ITEM_SELECTOR = ":scope > [data-reorder-id]";
  * WAAPI can play spring motion without a physics runtime.
  */
 function springTiming(stiffness: number, damping: number) {
-  const stepSeconds = 1 / 1000;
+  const stepSeconds = 1 / 1_000;
   const sampleEveryMs = 16;
   const points: string[] = [];
   let position = 0;
   let velocity = 0;
   let elapsedMs = 0;
 
-  while (elapsedMs < 2000) {
+  while (elapsedMs < 2_000) {
     if (elapsedMs % sampleEveryMs === 0) points.push(position.toFixed(3));
     if (Math.abs(1 - position) < 0.001 && Math.abs(velocity) < 0.01) break;
     velocity += (-stiffness * (position - 1) - damping * velocity) * stepSeconds;
@@ -229,7 +229,7 @@ export function useDragList<Group extends HTMLElement>({
       const last = recent.at(-1);
       const velocity =
         first && last && last.time > first.time
-          ? ((last.x - first.x) / (last.time - first.time)) * 1000
+          ? ((last.x - first.x) / (last.time - first.time)) * 1_000
           : 0;
       const flung =
         Math.abs(gesture.offsetX) > SWIPE_DISMISS_DISTANCE_PX ||

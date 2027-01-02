@@ -60,7 +60,7 @@ export default defineConfig({
           visualProject("iphone-pro-max", devices["iPhone 17 Pro Max"]),
           visualProject("laptop", {
             ...devices["Desktop Chrome"],
-            viewport: { width: 1440, height: 900 },
+            viewport: { width: 1_440, height: 900 },
           }),
         ]),
   ],

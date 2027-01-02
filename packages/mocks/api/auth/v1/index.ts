@@ -4,12 +4,12 @@ import { emailFromRequest, makeAccessToken } from "../../auth-token.ts";
 import { mockDelay } from "../../../delay.ts";
 
 function makeSession(user: { id: string; email: string }) {
-  const expiresAt = Math.floor(Date.now() / 1000) + 3600;
+  const expiresAt = Math.floor(Date.now() / 1_000) + 3_600;
   return {
     access_token: makeAccessToken(user, expiresAt),
     refresh_token: `refresh-${user.email}`,
     token_type: "bearer",
-    expires_in: 3600,
+    expires_in: 3_600,
     expires_at: expiresAt,
     user: {
       id: user.id,

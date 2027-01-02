@@ -19,8 +19,11 @@ function findFreePort(start) {
   });
 }
 
+// Ports are names, not amounts, so they have no separators.
+/* oxlint-disable unicorn/numeric-separators-style */
 const mockPort = await findFreePort(9001);
 const appPort = await findFreePort(5174);
+/* oxlint-enable unicorn/numeric-separators-style */
 
 console.log(`[test:integration] mock :${mockPort}  app :${appPort}`);
 console.log(`[test:integration] mode: ${useDevServer ? "dev" : "built"}`);

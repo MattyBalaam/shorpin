@@ -11,5 +11,5 @@ export const indicator = style({
   borderRadius: vars.spacing.xs,
   fontSize: "0.875rem",
   fontWeight: 500,
-  zIndex: 1000,
+  zIndex: 1_000,
 });

@@ -3,7 +3,6 @@ import { expect, test } from "./fixtures";
 import {
   app,
   expectPageSnapshot,
-  holdRequests,
   isGet,
   isPost,
   login,
@@ -17,6 +16,12 @@ const listPath = (slug: string) => `/lists/${slug}`;
 
 /** Loads (GET) and saves (POST) of the shopping list's data. */
 const shoppingData = app.requests.list("shopping");
+/** Saves of changes to it that were queued first, such as those made offline. */
+const shoppingReplay = app.requests.listReplay("shopping");
+
+/** Every request that could save a change to it, or that saving one needs. */
+const shoppingSaves = (url: URL) =>
+  shoppingData(url) || shoppingReplay(url) || app.requests.listPreload(url);
 
 /**
  * Navigate straight to the list route and wait for client hydration.
@@ -192,7 +197,7 @@ test("deleting items one after another offline removes just those, and keeps an 
     await expect.poll(() => queuedMutationCount(page)).toBe(index + 2);
   }
 
-  const synced = shoppingSaved(page);
+  const synced = page.waitForResponse(isPost(shoppingReplay));
   await context.setOffline(false);
   await synced;
 
@@ -630,14 +635,14 @@ test("an item added offline syncs to the server on reconnect", async ({ page, ct
   // than a functional issue — it's instant and 100% reliable in isolation.
   await page.getByLabel("New item").fill("Offline butter");
   await page.getByRole("button", { name: "Add" }).click();
-  await expect(page.getByLabel("Edit Offline butter")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByLabel("Edit Offline butter")).toBeVisible({ timeout: 10_000 });
 
   // Reconnect sync fetches fresh server state before rebasing and
   // resubmitting (so it doesn't resurrect anything changed concurrently by
   // another device) — wait for that resubmission to actually land before
   // reloading, rather than just the "syncing" toast, since a full reload
   // aborts any request still in flight.
-  const syncSubmitted = page.waitForResponse(isPost(shoppingData));
+  const syncSubmitted = page.waitForResponse(isPost(shoppingReplay));
 
   await context.setOffline(false);
 
@@ -661,7 +666,7 @@ test("an add that fails before the browser reports offline is queued, not an err
 
   // A dead connection that navigator.onLine hasn't noticed yet — what a
   // phone does for a few seconds after losing signal.
-  await page.route(shoppingData, (route) => route.abort("internetdisconnected"));
+  await page.route(shoppingSaves, (route) => route.abort("internetdisconnected"));
 
   await page.getByLabel("New item").fill("Lie-fi butter");
   await page.getByRole("button", { name: "Add" }).click();
@@ -672,8 +677,8 @@ test("an add that fails before the browser reports offline is queued, not an err
 
   // No offline→online transition happens, so the sync's own backoff retry
   // has to deliver it once the server is reachable.
-  await page.unroute(shoppingData);
-  await expect.poll(() => queuedMutationCount(page), { timeout: 10000 }).toBe(0);
+  await page.unroute(shoppingSaves);
+  await expect.poll(() => queuedMutationCount(page), { timeout: 10_000 }).toBe(0);
 
   await openList(page, "shopping");
   await expect(page.getByLabel("Edit Lie-fi butter")).toHaveCount(1);
@@ -689,7 +694,7 @@ test("an add whose response is lost isn't duplicated when the queued copy syncs"
 
   // The POST reaches the server and is applied, but the response never
   // makes it back, so the client queues the same add offline.
-  await page.route(shoppingData, async (route) => {
+  await page.route(shoppingSaves, async (route) => {
     if (route.request().method() === "POST") await route.fetch();
     await route.abort("internetdisconnected");
   });
@@ -699,8 +704,8 @@ test("an add whose response is lost isn't duplicated when the queued copy syncs"
   await expect(page.getByLabel("Edit Lost-response jam")).toBeVisible();
   await expect.poll(() => queuedMutationCount(page)).toBeGreaterThan(0);
 
-  await page.unroute(shoppingData);
-  await expect.poll(() => queuedMutationCount(page), { timeout: 10000 }).toBe(0);
+  await page.unroute(shoppingSaves);
+  await expect.poll(() => queuedMutationCount(page), { timeout: 10_000 }).toBe(0);
 
   await openList(page, "shopping");
   await expect(page.getByLabel("Edit Lost-response jam")).toHaveCount(1);
@@ -720,13 +725,13 @@ test("multiple items added offline all sync to the server on reconnect", async (
 
   await page.getByLabel("New item").fill("Offline flour");
   await page.getByRole("button", { name: "Add" }).click();
-  await expect(page.getByLabel("Edit Offline flour")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByLabel("Edit Offline flour")).toBeVisible({ timeout: 10_000 });
 
   await page.getByLabel("New item").fill("Offline sugar");
   await page.getByRole("button", { name: "Add" }).click();
-  await expect(page.getByLabel("Edit Offline sugar")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByLabel("Edit Offline sugar")).toBeVisible({ timeout: 10_000 });
 
-  const syncSubmitted = page.waitForResponse(isPost(shoppingData));
+  const syncSubmitted = page.waitForResponse(isPost(shoppingReplay));
 
   await context.setOffline(false);
 
@@ -760,9 +765,9 @@ test.describe(() => {
     await context.setOffline(true);
     await page.getByLabel("New item").fill("Offline butter");
     await page.getByRole("button", { name: "Add" }).click();
-    await expect(page.getByLabel("Edit Offline butter")).toBeVisible({ timeout: 10000 });
+    await expect(page.getByLabel("Edit Offline butter")).toBeVisible({ timeout: 10_000 });
 
-    // performRebaseSync only dequeues once the sync POST's response arrives.
+    // Edits only leave the queue once the sync POST's response arrives.
     // Let the POST reach the server but never hand its response back, then
     // reload — as if the tab were reloaded or closed mid-request. The server
     // has applied the addition, but the queue survives into the next mount.
@@ -770,7 +775,7 @@ test.describe(() => {
     const syncDelivered = new Promise<void>((resolve) => {
       delivered = resolve;
     });
-    await page.route(shoppingData, async (route) => {
+    await page.route(shoppingReplay, async (route) => {
       if (route.request().method() !== "POST") return route.continue();
       await route.fetch();
       delivered();
@@ -778,7 +783,7 @@ test.describe(() => {
 
     await context.setOffline(false);
     await syncDelivered;
-    await page.unroute(shoppingData);
+    await page.unroute(shoppingReplay);
 
     // The remount retries the still-queued edit, rebased onto fresh server
     // state that already contains the addition.
@@ -790,51 +795,28 @@ test.describe(() => {
   });
 });
 
-test("a stale-session redirect mid-sync doesn't drop the queued edit, and it flushes once retried", async ({
+test("an edit queued when the session has expired is sent after signing in again", async ({
   page,
   ctx,
   context,
 }) => {
   await login(page, ctx.ownerEmail);
   await openList(page, "shopping");
-  await expect(page.getByLabel("Edit Milk")).toBeVisible();
-
   await context.setOffline(true);
   await page.getByLabel("New item").fill("Offline butter");
   await page.getByRole("button", { name: "Add" }).click();
-  await expect(page.getByLabel("Edit Offline butter")).toBeVisible({ timeout: 10000 });
+  await expect.poll(() => queuedMutationCount(page)).toBe(1);
 
-  // What the server sends for a stale or unrefreshable session: a redirect
-  // to /login, encoded however the app's saves encode one (app.redirect).
-  let redirectedPostSeen = false;
-  await page.route(shoppingData, async (route) => {
-    if (route.request().method() === "POST") {
-      redirectedPostSeen = true;
-      await route.fulfill(app.redirect("/login"));
-      return;
-    }
-    await route.continue();
-  });
-
+  await context.clearCookies();
   await context.setOffline(false);
-  await expect(page.getByText("Back online - syncing changes")).toBeVisible();
-  await expect.poll(() => redirectedPostSeen).toBe(true);
-  // The app follows the redirect as a normal completed navigation.
   await page.waitForURL("/login");
+  expect(await queuedMutationCount(page)).toBe(1);
 
-  await page.unroute(shoppingData);
-
-  // Log back in and return — no further online/offline transition occurs
-  // here, so only the mount-time retry (not just onOnline) can pick the
-  // still-queued edit back up.
+  // Nothing goes offline again, so being back in the app has to be enough.
   await login(page, ctx.ownerEmail);
+  await expect.poll(() => queuedMutationCount(page)).toBe(0);
   await openList(page, "shopping");
-  await expect(page.getByLabel("Edit Offline butter")).toBeVisible({ timeout: 10000 });
-
-  // Must survive a fresh reload — proves it actually reached the server
-  // this time, not just optimistic local state.
-  await openList(page, "shopping");
-  await expect(page.getByLabel("Edit Offline butter")).toBeVisible();
+  await expect(page.getByLabel("Edit Offline butter")).toHaveCount(1);
 });
 
 test.describe("when the database rejects a reconnect sync", () => {
@@ -855,7 +837,7 @@ test.describe("when the database rejects a reconnect sync", () => {
 
     // Has the first two saves fail in the app itself, by renaming the item.
     let saves = 0;
-    await page.route(shoppingData, async (route, request) => {
+    await page.route(shoppingReplay, async (route, request) => {
       if (request.method() !== "POST") return route.continue();
       saves += 1;
       if (saves > 2) return route.continue();
@@ -865,7 +847,7 @@ test.describe("when the database rejects a reconnect sync", () => {
     });
     await context.setOffline(false);
 
-    await expect.poll(() => saves, { timeout: 15000 }).toBe(3);
+    await expect.poll(() => saves, { timeout: 15_000 }).toBe(3);
     await expect.poll(() => queuedMutationCount(page)).toBe(0);
 
     await openList(page, "shopping");
@@ -885,15 +867,15 @@ test.describe("when the database rejects a reconnect sync", () => {
 
     let saves = 0;
     page.on("request", (request) => {
-      if (request.method() === "POST" && shoppingData(new URL(request.url()))) saves += 1;
+      if (request.method() === "POST" && shoppingReplay(new URL(request.url()))) saves += 1;
     });
     await context.setOffline(false);
 
     await expect(page.getByText("Couldn't save your changes", { exact: false })).toBeVisible({
-      timeout: 30000,
+      timeout: 30_000,
     });
     // Nothing more is sent, straight away or on a timer.
-    await page.waitForTimeout(3000);
+    await page.waitForTimeout(3_000);
     expect(saves).toBe(5);
     expect(await queuedMutationCount(page)).toBe(1);
     await expect(page.getByLabel(`Edit ${REJECTED}`)).toBeVisible();
@@ -904,7 +886,7 @@ test.describe("when the database rejects a reconnect sync", () => {
   });
 });
 
-test("a refresh during a stale-session redirect doesn't drop the queued edit", async ({
+test("a save answered by the login page doesn't drop the queued edit", async ({
   page,
   ctx,
   context,
@@ -916,30 +898,24 @@ test("a refresh during a stale-session redirect doesn't drop the queued edit", a
   await page.getByRole("button", { name: "Add" }).click();
   await expect.poll(() => queuedMutationCount(page)).toBe(1);
 
-  await page.route(shoppingData, async (route) => {
-    if (route.request().method() === "POST") await route.fulfill(app.redirect("/login"));
-    else await route.continue();
+  // The session expires just before the save: fetch() follows the redirect,
+  // and the login page itself answers with a 200.
+  let redirected = 0;
+  await page.route(shoppingReplay, async (route, request) => {
+    if (request.method() !== "POST") return route.continue();
+    redirected += 1;
+    await route.fulfill({ status: 303, headers: { Location: "/login" } });
   });
-  // Holds the redirect half way: followed, but still on the list's page.
-  const isLoginData = (url: URL) =>
-    app.requests.navigationData(url) && url.pathname.startsWith("/login");
-  const redirecting = page.waitForRequest((request) => isLoginData(new URL(request.url())));
-  const release = await holdRequests(page, isLoginData);
-
   await context.setOffline(false);
-  await redirecting;
-  // Coming back to the app refreshes the list.
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => redirected).toBe(1);
   await page.waitForTimeout(300);
   expect(await queuedMutationCount(page)).toBe(1);
-  release();
 
-  await page.waitForURL("/login");
-  await page.unroute(shoppingData);
-  await login(page, ctx.ownerEmail);
+  await page.unroute(shoppingReplay);
   await openList(page, "shopping");
-  await expect(page.getByLabel("Edit Offline butter")).toBeVisible();
   await expect.poll(() => queuedMutationCount(page)).toBe(0);
+  await openList(page, "shopping");
+  await expect(page.getByLabel("Edit Offline butter")).toHaveCount(1);
 });
 
 test("a concurrent addition from another device survives reconnect sync", async ({
@@ -968,14 +944,12 @@ test("a concurrent addition from another device survives reconnect sync", async 
     await expect(ownerPage.getByText("Offline", { exact: true })).toBeVisible();
 
     // Owner deletes Milk while offline — a pure edit/delete, no addition, so
-    // this isolates the concurrency behaviour from mutate_list's "only the
-    // most recent offline addition survives" limitation (see the comment on
-    // performRebaseSync in list.tsx). Generous timeouts throughout this test:
+    // this isolates the concurrency behaviour. Generous timeouts throughout this test:
     // under full-suite load these client-side/animation-dependent steps have
     // been observed occasionally slow, consistent with resource contention
     // rather than a functional issue — reliable and near-instant in isolation.
     await ownerPage.getByRole("button", { name: "Delete Milk" }).click();
-    await expect(ownerPage.getByLabel("Edit Milk")).not.toBeVisible({ timeout: 10000 });
+    await expect(ownerPage.getByLabel("Edit Milk")).not.toBeVisible({ timeout: 10_000 });
 
     // Meanwhile, another device (online) adds an item to the same list.
     // Replaying the owner's stale full-array snapshot naively would make
@@ -985,9 +959,9 @@ test("a concurrent addition from another device survives reconnect sync", async 
     await openList(collabPage, "shopping");
     await collabPage.getByLabel("New item").fill("Margarine");
     await collabPage.getByRole("button", { name: "Add" }).click();
-    await expect(collabPage.getByLabel("Edit Margarine")).toBeVisible({ timeout: 10000 });
+    await expect(collabPage.getByLabel("Edit Margarine")).toBeVisible({ timeout: 10_000 });
 
-    const syncSubmitted = ownerPage.waitForResponse(isPost(shoppingData));
+    const syncSubmitted = ownerPage.waitForResponse(isPost(shoppingReplay));
 
     // No check for the "Back online" notification: the collaborator's
     // broadcast can arrive just after it and be shown in front of it.
@@ -1027,19 +1001,19 @@ test("a failed fresh-data fetch on reconnect never syncs against stale cached da
     await ownerContext.setOffline(true);
     await expect(ownerPage.getByText("Offline", { exact: true })).toBeVisible();
     await ownerPage.getByRole("button", { name: "Delete Milk" }).click();
-    await expect(ownerPage.getByLabel("Edit Milk")).not.toBeVisible({ timeout: 10000 });
+    await expect(ownerPage.getByLabel("Edit Milk")).not.toBeVisible({ timeout: 10_000 });
 
     await openList(collabPage, "shopping");
     await collabPage.getByLabel("New item").fill("Margarine");
     await collabPage.getByRole("button", { name: "Add" }).click();
-    await expect(collabPage.getByLabel("Edit Margarine")).toBeVisible({ timeout: 10000 });
+    await expect(collabPage.getByLabel("Edit Margarine")).toBeVisible({ timeout: 10_000 });
 
     // Data fetches keep failing for a moment after reconnecting, as they can
-    // while the connection settles, so the loader falls back to the cached
-    // list that predates Margarine. Syncing against that would delete it.
+    // while the connection settles, and the saved copy predates
+    // Margarine. Syncing against that would delete it.
     let failedFetches = 0;
     let failUntil = Number.POSITIVE_INFINITY;
-    await ownerPage.route(shoppingData, async (route) => {
+    await ownerPage.route(app.requests.listPreload, async (route) => {
       if (route.request().method() === "GET" && Date.now() < failUntil) {
         failedFetches += 1;
         await route.abort("internetdisconnected");
@@ -1048,12 +1022,12 @@ test("a failed fresh-data fetch on reconnect never syncs against stale cached da
       await route.continue();
     });
 
-    const syncSubmitted = ownerPage.waitForResponse(isPost(shoppingData));
-    failUntil = Date.now() + 1500;
+    const syncSubmitted = ownerPage.waitForResponse(isPost(shoppingReplay));
+    failUntil = Date.now() + 1_500;
     await ownerContext.setOffline(false);
     await syncSubmitted;
     expect(failedFetches).toBeGreaterThan(0);
-    await ownerPage.unroute(shoppingData);
+    await ownerPage.unroute(app.requests.listPreload);
 
     await openList(ownerPage, "shopping");
     await expect(ownerPage.getByLabel("Edit Margarine")).toBeVisible();
@@ -1164,7 +1138,7 @@ test("a realtime reconnect refetches the list, so broadcasts missed meanwhile ar
     await sockets.at(-1)?.close();
     await expect.poll(() => sockets.length).toBeGreaterThan(socketsBefore);
 
-    await expect(ownerPage.getByLabel("Edit Margarine").first()).toBeVisible({ timeout: 15000 });
+    await expect(ownerPage.getByLabel("Edit Margarine").first()).toBeVisible({ timeout: 15_000 });
   } finally {
     await ownerContext.close();
     await collabContext.close();
@@ -1406,6 +1380,53 @@ test("item added by collaborator appears as unread for owner on home page", asyn
     // Owner refreshes home — the new item's updated_at is after owner's viewed_at
     await ownerPage.reload();
     await expect(ownerPage.getByText("1 unread")).toBeVisible();
+  } finally {
+    await ownerContext.close();
+    await collabContext.close();
+  }
+});
+
+test("home's counts change as others add items, and so does a list opened from there", async ({
+  browser,
+  ctx,
+}) => {
+  const ownerContext = await browser.newContext({ baseURL });
+  const collabContext = await browser.newContext({ baseURL });
+  try {
+    const ownerPage = await ownerContext.newPage();
+    const collabPage = await collabContext.newPage();
+    await login(ownerPage, ctx.ownerEmail);
+    await login(collabPage, ctx.collabEmail);
+    await openList(collabPage, "shopping");
+    async function collabAdds(item: string) {
+      await collabPage.getByLabel("New item").fill(item);
+      await collabPage.getByRole("button", { name: "Add" }).click();
+      await expect(collabPage.getByLabel(`Edit ${item}`)).toBeVisible();
+    }
+
+    await openList(ownerPage, "shopping");
+    const joins = await trackListChannelJoins(ownerPage);
+    await ownerPage.goto("/");
+    await expect.poll(joins).toBe(2);
+    await expect(ownerPage.getByText(/unread/)).not.toBeVisible();
+
+    await collabAdds("Margarine");
+    await expect(ownerPage.getByText("1 unread")).toBeVisible();
+    await expect(ownerPage.getByText("31 items")).toBeVisible();
+
+    // The list takes over home's channel, and home takes it back.
+    await ownerPage.getByRole("link", { name: "Shopping" }).click();
+    await expect(ownerPage.getByLabel("Edit Margarine")).toBeVisible();
+    // Past the time a channel nobody wanted would have been closed.
+    await ownerPage.waitForTimeout(2_500);
+    await collabAdds("Pickles");
+    await expect(ownerPage.getByLabel("Edit Pickles")).toBeVisible();
+
+    await ownerPage.getByRole("link", { name: "Back to index" }).click();
+    await expect(ownerPage.getByLabel("New list")).toBeVisible();
+    await ownerPage.waitForTimeout(2_500);
+    await collabAdds("Olives");
+    await expect(ownerPage.getByText("33 items")).toBeVisible();
   } finally {
     await ownerContext.close();
     await collabContext.close();
@@ -1660,7 +1681,9 @@ test("reordering items does not create unread or new markers for self", async ({
 
   expect(reordered).toBe(true);
 
-  await expect.poll(async () => (await getEditOrder())[0], { timeout: 2000 }).not.toBe("Edit Milk");
+  await expect
+    .poll(async () => (await getEditOrder())[0], { timeout: 2_000 })
+    .not.toBe("Edit Milk");
 
   releaseReorderRequest();
   await page.unroute("**/lists/shopping");

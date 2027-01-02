@@ -10,6 +10,7 @@ import { requireUser } from "~/lib/supabase.server";
 import type { Route } from "./+types/list";
 import { changesSince } from "./changes-since";
 import { addsNewItem, type Items, sortData, zItems, zList } from "./data";
+import { isUnread } from "./unread";
 
 const zMutateListRpcResult = v.union([
   v.object({
@@ -90,18 +91,17 @@ type ListRow = Pick<
  * with the preload (preload.ts), whose copies stand in for this loader's
  * offline. Read-only: recording the view is the loader's job alone.
  */
-export function toListLoaderData(list: ListRow) {
+export function toListLoaderData(list: ListRow, userId: string) {
   const lastViewedAt = list.list_views[0]?.viewed_at ?? 0;
 
-  const items = list.list_items
-    .filter(({ state }) => state === "active")
-    .map((item) => ({
-      id: item.id,
-      value: item.value,
-      state: item.state,
-      updatedAt: item.updated_at,
-      sortOrder: item.sort_order,
-    })) satisfies Items;
+  const active = list.list_items.filter(({ state }) => state === "active");
+  const items = active.map((item) => ({
+    id: item.id,
+    value: item.value,
+    state: item.state,
+    updatedAt: item.updated_at,
+    sortOrder: item.sort_order,
+  })) satisfies Items;
 
   return {
     defaultValue: {
@@ -113,7 +113,9 @@ export function toListLoaderData(list: ListRow) {
     listId: list.id,
     // Read by root to style the whole page (see useAppStyleOverride).
     appStyleOverride: isAppStyle(list.theme_style) ? list.theme_style : null,
-    newItemIds: items.filter(({ updatedAt }) => updatedAt > lastViewedAt).map(({ id }) => id),
+    newItemIds: active
+      .filter((item) => isUnread(item, { userId, lastViewedAt }))
+      .map(({ id }) => id),
   };
 }
 
@@ -188,12 +190,25 @@ export async function loader({ request, params: { list }, context }: Route.Loade
     }
   }
 
-  return toListLoaderData(data);
+  return toListLoaderData(data, user.id);
 }
 
-// Failures carry an error status as well as the message: edits sent in the
-// background (opening.client.ts) only see the response, and must stay queued.
-export async function action({ request, params: { list }, context }: Route.ActionArgs) {
+export async function action(args: Route.ActionArgs) {
+  return saveList(args, { viewed: true });
+}
+
+/**
+ * Saves a submission of the list form. `viewed` is whether the list was on
+ * screen, so that everything in it now counts as read.
+ *
+ * Failures carry an error status as well as the message: edits sent in the
+ * background (queued-edits.client.ts) only see the response, and must stay
+ * queued.
+ */
+export async function saveList(
+  { request, params: { list }, context }: Pick<Route.ActionArgs, "request" | "params" | "context">,
+  { viewed }: { viewed: boolean },
+) {
   const updatedAt = Date.now();
 
   const formData = await request.formData();
@@ -203,13 +218,16 @@ export async function action({ request, params: { list }, context }: Route.Actio
   const result = v.safeParse(zList, submission.payload);
 
   if (!result.success) {
-    return {
-      lastResult: report(submission, {
-        error: {
-          issues: result.issues,
-        },
-      }),
-    };
+    return withStatus(
+      {
+        lastResult: report(submission, {
+          error: {
+            issues: result.issues,
+          },
+        }),
+      },
+      { status: 400 },
+    );
   }
 
   const supabase = context.get(supabaseContext);
@@ -222,7 +240,10 @@ export async function action({ request, params: { list }, context }: Route.Actio
 
   const { data: rpcData, error: rpcError } = await supabase.rpc("mutate_list", {
     p_list_slug: list,
-    p_payload: toRpcPayload(toAdd ? result.output : { ...result.output, new: undefined }),
+    p_payload: {
+      ...toRpcPayload(toAdd ? result.output : { ...result.output, new: undefined }),
+      viewed,
+    },
     p_mutated_at: updatedAt,
   });
 

@@ -4,7 +4,7 @@ import { Modal } from "~/components/modal/modal";
 import { VisuallyHidden } from "~/components/visually-hidden/visually-hidden";
 import { parseItemTag } from "~/lib/item-tag";
 import { isNetworkOrServerError } from "~/lib/network-error";
-import { toast } from "~/lib/toast";
+import { OFFLINE_NOTIFICATION, toast } from "~/lib/toast";
 import type { Route } from "./+types/bin";
 
 import * as styles from "./bin.css";
@@ -24,7 +24,7 @@ export async function clientLoader({ params: { list }, serverLoader }: Route.Cli
     return await serverLoader();
   } catch (error) {
     if (!isNetworkOrServerError(error)) throw error;
-    toast.error("You're offline - connect to see deleted items");
+    toast.error("You're offline - connect to see deleted items", { id: OFFLINE_NOTIFICATION });
     throw redirect(href("/lists/:list", { list }));
   }
 }

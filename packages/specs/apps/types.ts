@@ -39,7 +39,7 @@ export interface AppAdapter {
   requests: {
     /** A list's data: loading it (GET) and saving changes to it (POST). */
     list(slug: string): RequestMatcher;
-    /** Changes to a list sent later, e.g. made while it was still opening. */
+    /** Saves of changes to a list that were queued first, e.g. made offline. */
     listReplay(slug: string): RequestMatcher;
     /** A list's style dialog: loading and saving the list's own style. */
     listStyle(slug: string): RequestMatcher;

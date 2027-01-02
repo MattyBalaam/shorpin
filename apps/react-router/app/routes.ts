@@ -30,6 +30,7 @@ export default [
       route("bin", "routes/list/bin.tsx"),
     ]),
     route("preload-lists", "routes/list/preload.ts"),
+    route("lists/:list/edits", "routes/list/edits.ts"),
     route("lists/:list/confirm-delete", "routes/delete.tsx"),
     // Manual testing aid, only in the mock and preview builds.
     ...(import.meta.env.MODE === "mock" || import.meta.env.MODE === "preview"

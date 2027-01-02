@@ -34,7 +34,7 @@ export async function loader({ context }: Route.LoaderArgs) {
   return Response.json(
     data.map((list) => ({
       slug: list.slug,
-      data: toListLoaderData(list),
+      data: toListLoaderData(list, user.id),
     })) satisfies PreloadedList[],
     { headers: { "Cache-Control": "private, no-store" } },
   );

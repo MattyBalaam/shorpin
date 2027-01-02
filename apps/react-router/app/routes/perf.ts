@@ -15,11 +15,11 @@ type PerfMetric = {
 
 const slowThresholds: Record<string, number> = {
   CLS: 0.1,
-  FCP: 1800,
+  FCP: 1_800,
   INP: 200,
-  LCP: 2500,
+  LCP: 2_500,
   TTFB: 800,
-  "route-change": 1200,
+  "route-change": 1_200,
 };
 
 function isPerfMetric(value: unknown): value is PerfMetric {

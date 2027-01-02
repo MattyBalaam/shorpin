@@ -62,7 +62,7 @@ function tokenSecondsLeft(cookieHeader: string, storageKey: string): number | nu
     const parts = tokenMatch[1].split(".");
     if (parts.length !== 3) return null; // not a real JWT (e.g. mock token)
     const { exp } = JSON.parse(Buffer.from(parts[1], "base64url").toString()) as { exp: number };
-    return exp - Math.floor(Date.now() / 1000);
+    return exp - Math.floor(Date.now() / 1_000);
   } catch {
     return null;
   }

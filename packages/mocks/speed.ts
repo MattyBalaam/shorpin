@@ -12,7 +12,7 @@ export const MOCK_SPEED_HEADER = "x-mock-speed";
 export const mockSpeeds = {
   normal: { label: "Normal", delay: undefined },
   slow: { label: "Slow", delay: 500 },
-  "very-slow": { label: "Very slow", delay: 1500 },
+  "very-slow": { label: "Very slow", delay: 1_500 },
 } as const;
 
 export type MockSpeed = keyof typeof mockSpeeds;

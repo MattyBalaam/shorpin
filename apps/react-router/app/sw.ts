@@ -9,8 +9,7 @@
 // hard reload/cold-open while offline shows the user's own last-seen page
 // instead of a generic message), and provides a fallback shell for
 // navigations made with no network at all and no runtime-cached copy, plus
-// a best-effort Background Sync backstop for draining simple queued
-// mutations. See README.md's "Offline / Local-first" section.
+// a best-effort Background Sync backstop for sending queued mutations. See README.md's "Offline / Local-first" section.
 
 import { CacheableResponsePlugin } from "workbox-cacheable-response";
 import { ExpirationPlugin } from "workbox-expiration";
@@ -21,6 +20,7 @@ import { LAUNCH_PARAM } from "~/lib/default-list";
 import { sendHomeQueue } from "~/lib/home-queue.client";
 import { isCacheablePageUrl, PAGE_CACHE_NAME } from "~/lib/page-cache";
 import { SKIP_WAITING } from "~/lib/service-worker-messages";
+import { sendListEdits } from "~/routes/list/queued-edits.client";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -93,16 +93,24 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
 });
 
-// Best-effort backstop for sending lists created or reordered offline if the
-// tab closes before the `online` event listener in useIsOnline gets a chance
-// to. Not supported on Safari/iOS (no SyncManager there); the `online` event
-// listener remains the universal, primary sync trigger everywhere. Does NOT
-// handle list edits — those need the rebase step in list.tsx's
-// performRebaseSync, which requires the React Router client runtime and
-// isn't available in a service worker.
+// Best-effort backstop for sending changes made offline if the app is closed
+// before it reconnects. Not supported on Safari/iOS (no SyncManager there);
+// the page's own sync (useIsOnline) remains the universal, primary trigger.
+//
+// List edits are left to a page on screen: it holds them back while it opens a
+// list, and a sync is also registered, and fires at once, for those.
+async function sendQueuedChanges() {
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const isOnScreen = windows.some(({ visibilityState }) => visibilityState === "visible");
+
+  const [, lists] = await Promise.all([sendHomeQueue(), isOnScreen ? null : sendListEdits()]);
+  // A rejection is what makes the browser try again later.
+  if (lists?.outcome === "unreachable") throw new Error("Couldn't send list edits");
+}
+
 self.addEventListener("sync", (event) => {
   const syncEvent = event as SyncEvent;
   if (syncEvent.tag !== "drain-mutation-queue") return;
 
-  syncEvent.waitUntil(sendHomeQueue());
+  syncEvent.waitUntil(sendQueuedChanges());
 });

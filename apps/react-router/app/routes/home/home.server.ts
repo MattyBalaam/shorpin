@@ -8,6 +8,7 @@ import { isLaunchUrl, readDefaultListId, serializeDefaultListCookie } from "~/li
 import { resolveSlug, slugify } from "~/lib/slugify";
 import { type SupaBaseContext, supabaseContext } from "~/lib/supabase.middleware";
 import { requireUser } from "~/lib/supabase.server";
+import { isUnread } from "../list/unread";
 import type { Route } from "./+types/home";
 
 import {
@@ -55,7 +56,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 
   const listsPromise = supabase
     .from("lists")
-    .select("id, name, slug, user_id, updated_at,list_items(updated_at, state)")
+    .select("id, name, slug, user_id, updated_at,list_items(updated_at, updated_by, state)")
     .eq("state", "active")
     .order("sort_order", { ascending: true })
     .order("created_at", { ascending: false })
@@ -92,8 +93,9 @@ export async function loader({ request, context }: Route.LoaderArgs) {
         return {
           ...list,
           totalCount: list_items.length,
-          unreadCount: list_items.filter((item) => item.updated_at > (viewedAtMap[list.id] ?? 0))
-            .length,
+          unreadCount: list_items.filter((item) =>
+            isUnread(item, { userId, lastViewedAt: viewedAtMap[list.id] ?? 0 }),
+          ).length,
         } satisfies ListItem;
       }),
     ),
