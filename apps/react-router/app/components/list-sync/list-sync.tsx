@@ -28,6 +28,7 @@ export function ListSync() {
 
   useEffect(function syncOnOpenAndResume() {
     const controller = new AbortController();
+    const stopListening = onListsSynced(() => refresh());
     // Left queued by an earlier visit: no reconnection is coming to send them.
     void announceAndSync();
     // A suspended page can miss the reconnection, and its retries.
@@ -38,10 +39,11 @@ export function ListSync() {
       },
       { signal: controller.signal },
     );
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      stopListening();
+    };
   }, []);
-
-  useEffect(() => onListsSynced(refresh), []);
 
   return null;
 }
