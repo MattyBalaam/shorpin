@@ -1,4 +1,4 @@
-import { toast } from "~/lib/toast";
+import { dismissNotification, OFFLINE_NOTIFICATION, toast } from "~/lib/toast";
 import { hasListEdits, sendListEdits } from "./queued-edits.client";
 
 // When the page sends queued list edits, and what follows. Started by the app
@@ -15,6 +15,8 @@ let requested = false;
 /** Failures in a row: sends that got no answer, and sends refused. */
 const failures = { unreachable: 0, refused: 0 };
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+const FAILED_NOTIFICATION = "list-sync-failed";
 
 const listeners = new Set<() => void>();
 
@@ -91,15 +93,22 @@ async function syncOnce() {
     return;
   }
   failures.unreachable = 0;
+  // A request can fail, and say so, without the browser ever going offline.
+  dismissNotification(OFFLINE_NOTIFICATION);
 
   if (outcome === "refused") {
     failures.refused += 1;
     // It may never succeed, so stop in the end. The edits stay queued for the
     // next reconnect, edit or visit.
     if (failures.refused < MAX_REFUSED) retryAfter(failures.refused);
-    else toast.error("Couldn't save your changes - they're kept on this device for now");
+    else {
+      toast.error("Couldn't save your changes - they're kept on this device for now", {
+        id: FAILED_NOTIFICATION,
+      });
+    }
   } else {
     failures.refused = 0;
+    if (outcome === "done") dismissNotification(FAILED_NOTIFICATION);
   }
 
   // Signed out too: loading again is what takes the user to sign in.

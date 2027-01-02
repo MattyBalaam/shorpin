@@ -125,7 +125,14 @@ export function getTimeLeft(id: string) {
   return isHeld ? timer.timeLeft : timer.timeLeft - (performance.now() - timer.startedAt);
 }
 
+/**
+ * The id of every "You're offline" notification, so reconnecting can clear
+ * whichever is showing: it's no longer true, and "Back online" says so.
+ */
+export const OFFLINE_NOTIFICATION = "offline";
+
 export function dismissNotification(id: string) {
+  if (!notifications.some((notification) => notification.id === id)) return;
   update(notifications.filter((notification) => notification.id !== id));
 }
 

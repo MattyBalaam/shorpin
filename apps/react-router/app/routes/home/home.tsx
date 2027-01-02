@@ -9,7 +9,7 @@ import {
   useRouteError,
   useSubmit,
 } from "react-router";
-import { toast } from "~/lib/toast";
+import { dismissNotification, OFFLINE_NOTIFICATION, toast } from "~/lib/toast";
 
 import { Actions } from "~/components/actions/actions";
 import { Link } from "~/components/link/link";
@@ -127,7 +127,10 @@ export default function Index({ loaderData, actionData }: Route.ComponentProps) 
 
     toast.success("Back online - syncing changes");
 
-    if (await sendHomeQueue()) revalidate();
+    if (await sendHomeQueue()) {
+      dismissNotification(OFFLINE_NOTIFICATION);
+      revalidate();
+    }
   });
 
   const isOnline = useIsOnline({

@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent } from "react";
 import { useRevalidator } from "react-router";
 import { useIsOnline } from "~/components/online-status/online-status";
-import { toast } from "~/lib/toast";
+import { dismissNotification, OFFLINE_NOTIFICATION, toast } from "~/lib/toast";
 import { hasListEdits } from "~/routes/list/queued-edits.client";
 import { onListsSynced, syncLists } from "~/routes/list/sync.client";
 
@@ -19,7 +19,12 @@ export function ListSync() {
   const { revalidate } = useRevalidator();
   const refresh = useEffectEvent(() => void revalidate());
 
-  useIsOnline({ onOnline: () => void announceAndSync() });
+  useIsOnline({
+    onOnline: () => {
+      dismissNotification(OFFLINE_NOTIFICATION);
+      void announceAndSync();
+    },
+  });
 
   useEffect(function syncOnOpenAndResume() {
     const controller = new AbortController();

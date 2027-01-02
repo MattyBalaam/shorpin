@@ -48,7 +48,7 @@ import { syncLists } from "./sync.client";
 
 export { action, loader } from "./list.server";
 
-import { toast } from "~/lib/toast";
+import { OFFLINE_NOTIFICATION, toast } from "~/lib/toast";
 
 export async function clientLoader({ params, request, serverLoader }: Route.ClientLoaderArgs) {
   const slug = params.list;
@@ -140,7 +140,7 @@ async function queueEdit(
     { seen: result.output.seen, items: currentItems },
   );
 
-  if (offline) toast.info("You're offline - changes saved locally");
+  if (offline) toast.info("You're offline - changes saved locally", { id: OFFLINE_NOTIFICATION });
   // Once the list has been opened: an answer on its way won't have this edit,
   // so sending it now would mean loading the list again.
   void openingAnswered().then(syncLists);

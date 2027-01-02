@@ -64,12 +64,22 @@ test("changes to several lists sync from home on reconnecting", async ({ page, c
   await expect(page.getByText("Back online - syncing changes")).toBeVisible();
   await expect.poll(() => queuedMutationCount(page)).toBe(0);
   await expect(page).toHaveURL("/");
+  // Not left behind "Back online", to come back once that clears itself.
+  await expect(page.getByText("You're offline")).toHaveCount(0);
+  const panel = page.getByRole("region", { name: "Notifications" });
+  await expect(panel).toHaveJSProperty("offsetHeight", 0, { timeout: 10_000 });
 
   // The saved copies have them too, for going offline again straight away.
   await context.setOffline(true);
   await page.getByRole("link", { name: "Shopping" }).click();
   await expect(page.getByLabel("Edit Jam")).toHaveCount(1);
   await context.setOffline(false);
+  // The service worker can take a moment longer to notice, and until then
+  // answers with its offline page.
+  await expect(async () => {
+    await page.goto("/");
+    await expect(page.getByLabel("New list")).toBeVisible({ timeout: 1000 });
+  }).toPass();
 
   await expectSaved(page, "shopping", "Jam");
   await expectSaved(page, "owner-empty", "Torch");

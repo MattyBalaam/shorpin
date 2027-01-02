@@ -1,5 +1,5 @@
 import { parseSubmission, report } from "@conform-to/react/future";
-import { toast } from "~/lib/toast";
+import { OFFLINE_NOTIFICATION, toast } from "~/lib/toast";
 import * as v from "valibot";
 
 import { serializeDefaultListCookie } from "~/lib/default-list";
@@ -124,7 +124,9 @@ async function saveOffline(request: Request) {
     clientId: "",
   });
 
-  toast.info("You're offline - list will be created when back online");
+  toast.info("You're offline - list will be created when back online", {
+    id: OFFLINE_NOTIFICATION,
+  });
 
   // The online action redirects into the new list once the server confirms
   // a real slug. Offline there's nothing to redirect into yet, so stay on
