@@ -141,8 +141,8 @@ async function queueEdit(
   );
 
   if (offline) toast.info("You're offline - changes saved locally");
-  // Once the list has been opened, as sending an edit counts as seeing it,
-  // which would clear its "new" markers before they arrive.
+  // Once the list has been opened: an answer on its way won't have this edit,
+  // so sending it now would mean loading the list again.
   void openingAnswered().then(syncLists);
 
   return {

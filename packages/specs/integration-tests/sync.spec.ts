@@ -128,6 +128,11 @@ test("syncing from home keeps what others changed meanwhile", async ({
 }) => {
   await login(page, ctx.ownerEmail);
   await waitForPreloadedLists(page, 2);
+  // Seen online, so nothing in it is unread to begin with.
+  await page.getByRole("link", { name: "Shopping" }).click();
+  await expect(page.locator('[data-new="true"]')).toHaveCount(30);
+  await goHome(page);
+  await expect(page.getByText(/unread/)).not.toBeVisible();
   await goOffline(page);
   await page.getByRole("link", { name: "Shopping" }).click();
   await editItem(page, "Bread", "Rye bread");
@@ -147,6 +152,17 @@ test("syncing from home keeps what others changed meanwhile", async ({
 
   await context.setOffline(false);
   await expect.poll(() => queuedMutationCount(page)).toBe(0);
+
+  // Theirs are still unread, as the list hasn't been opened since. The
+  // user's own change isn't.
+  await expect(page.getByText("2 unread")).toBeVisible();
+  await page.getByRole("link", { name: "Shopping" }).click();
+  const marked = page.locator('[data-new="true"]');
+  await expect(marked).toHaveCount(2);
+  for (const item of ["Oat milk", "Margarine"]) {
+    await expect(marked.filter({ has: page.getByLabel(`Edit ${item}`) })).toHaveCount(1);
+  }
+
   for (const item of ["Rye bread", "Oat milk", "Margarine"]) {
     await expectSaved(page, "shopping", item);
   }

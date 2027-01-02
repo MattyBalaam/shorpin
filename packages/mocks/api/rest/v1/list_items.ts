@@ -53,6 +53,7 @@ export const handlers = [
         deletedIds?: string[];
         editedIds?: string[];
         reordered?: boolean;
+        viewed?: boolean;
         items?: Array<{ id: string; value: string }>;
         themePrimary?: string;
         themeSecondary?: string;
@@ -107,6 +108,7 @@ export const handlers = [
           if (!isEdited) return;
           draft.value = item.value;
           draft.updated_at = updatedAt;
+          draft.updated_by = user.id;
         },
       });
       hasItemMutation = true;
@@ -176,6 +178,7 @@ export const handlers = [
         state: "active",
         sort_order: getNextSortOrder(),
         updated_at: updatedAt,
+        updated_by: user.id,
       });
       hasItemMutation = true;
     }
@@ -195,6 +198,7 @@ export const handlers = [
         state: "active",
         sort_order: getNextSortOrder(),
         updated_at: updatedAt,
+        updated_by: user.id,
       });
       hasItemMutation = true;
     }
@@ -226,7 +230,7 @@ export const handlers = [
       });
     }
 
-    if (hasItemMutation) {
+    if (hasItemMutation && body.p_payload.viewed !== false) {
       const existingView = listViews.findFirst((q) =>
         q.where({ list_id: list.id, user_id: user.id }),
       );

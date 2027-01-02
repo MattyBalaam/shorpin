@@ -46,7 +46,7 @@ async function seedSharedList(ownerId: string, collabId: string) {
       value,
       sort_order: index,
       updated_at: Date.now(),
-      updated_by: ownerId,
+      updated_by: collabId,
     })),
   );
   if (itemsError) throw itemsError;

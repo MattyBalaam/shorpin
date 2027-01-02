@@ -44,8 +44,9 @@ async function setup(values: string[]) {
     async unread() {
       const rows = await database.query<Item>(
         `SELECT value FROM list_items
-         WHERE list_id = $1 AND state = 'active' AND updated_at > (
-           SELECT viewed_at FROM list_views WHERE list_id = $1 AND user_id = $2
+         WHERE list_id = $1 AND state = 'active' AND updated_by IS DISTINCT FROM $2::text
+           AND updated_at > (
+           SELECT viewed_at FROM list_views WHERE list_id = $1 AND user_id = $2::uuid
          )`,
         [listId, member],
       );
@@ -88,6 +89,39 @@ describe("what other members see as unread", () => {
     const rows = edit(list.items, list.items[0].id, "Oat milk");
     await list.save(list.owner, rows, add("Tea"));
     expect(await list.unread()).toEqual(["Oat milk", "Tea"]);
+  });
+});
+
+describe("a member's own save", () => {
+  /** The owner adds Tea, then the member, who hasn't seen it, saves. */
+  async function saveAsMember(changes: object) {
+    const list = await setup(["Milk", "Bread"]);
+    await list.save(list.owner, list.items, add("Tea"));
+    const rows = edit(list.items, list.items[0].id, "Oat milk");
+    await list.save(list.member, rows, {
+      ...add("Jam"),
+      editedIds: [list.items[0].id],
+      reordered: false,
+      ...changes,
+    });
+    expect(await list.values()).toEqual(["Oat milk", "Bread", "Tea", "Jam"]);
+    return list;
+  }
+
+  test("counts as viewing the list", async () => {
+    expect(await (await saveAsMember({})).unread()).toEqual([]);
+  });
+
+  test("with viewed: false, leaves only what others changed unread", async () => {
+    expect(await (await saveAsMember({ viewed: false })).unread()).toEqual(["Tea"]);
+  });
+
+  test("is unread to others even if they changed the item before", async () => {
+    const list = await setup(["Milk"]);
+    const [{ id }] = list.items;
+    await list.save(list.member, [{ id, value: "Oat milk" }]);
+    await list.save(list.owner, [{ id, value: "Soy milk" }]);
+    expect(await list.unread()).toEqual(["Soy milk"]);
   });
 });
 
