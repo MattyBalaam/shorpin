@@ -30,6 +30,7 @@ import { groupByTag, listTags, withPickedTag } from "~/lib/item-tag";
 import { isNetworkOrServerError } from "~/lib/network-error";
 import { toItemRefs } from "~/lib/offline-merge";
 import { enqueueListEdit, getListEdits } from "~/lib/offline-store.client";
+import { useListChanges } from "~/lib/use-list-changes";
 import { withStaleVersionRetry } from "~/lib/version-guard.client";
 import type { Route } from "./+types/list";
 import type { BinOutletContext } from "./bin";
@@ -307,22 +308,13 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
     revalidate();
   });
 
-  // Event response, separated from the subscription so the channel's lifetime
-  // depends only on listId — reacting to a message shouldn't be reactive to
-  // clientId/revalidate identity.
-  const onBroadcastChanged = useEffectEvent((payload: { clientId?: string | null }) => {
-    if (payload.clientId !== clientId) {
+  useListChanges(loaderData.listId ? [loaderData.listId] : [], {
+    onChanged(change) {
+      if (change.clientId === clientId) return;
       toast.info("List updated by another user");
       refresh();
-    }
-  });
-
-  // Broadcasts sent while this page couldn't receive them (a backgrounded or
-  // suspended tab, a dropped socket) are never redelivered, so the list on
-  // screen can silently miss other devices' changes. Refetch whenever we may
-  // have missed something.
-  const refreshFromServer = useEffectEvent(() => {
-    if (navigator.onLine) refresh();
+    },
+    onMissed: refresh,
   });
 
   // Opened from its saved copy: load what the server is already sending.
@@ -348,67 +340,6 @@ export default function listNew({ actionData, loaderData, params }: Route.Compon
       }
     },
     [loaderData, fromCache, slug],
-  );
-
-  useEffect(function refreshOnResume() {
-    const controller = new AbortController();
-    const { signal } = controller;
-
-    document.addEventListener(
-      "visibilitychange",
-      () => {
-        if (document.visibilityState === "visible") refreshFromServer();
-      },
-      { signal },
-    );
-    // Restored from the back/forward cache: no visibilitychange, no loader.
-    window.addEventListener(
-      "pageshow",
-      (event) => {
-        if (event.persisted) refreshFromServer();
-      },
-      { signal },
-    );
-
-    return () => controller.abort();
-  }, []);
-
-  // Subscribe to broadcast for real-time updates
-  useEffect(
-    function subscribeToBroadcast() {
-      const listId = loaderData.listId;
-      if (!listId) return;
-
-      let cancelled = false;
-      let cleanup: (() => void) | undefined;
-
-      import("~/lib/supabase.client")
-        .then(({ realtimeClient }) => {
-          if (cancelled) return;
-
-          // SUBSCRIBED fires on the first join and again each time the
-          // channel rejoins after a dropped connection. Anything broadcast
-          // before then was missed, including between the loader's fetch
-          // and this lazily-loaded channel's first join, so refetch each time.
-          const channel = realtimeClient
-            .channel(`list-${listId}`)
-            .on("broadcast", { event: "changed" }, ({ payload }) => onBroadcastChanged(payload))
-            .subscribe((status) => {
-              if (status === "SUBSCRIBED") refreshFromServer();
-            });
-
-          cleanup = () => realtimeClient.removeChannel(channel);
-        })
-        .catch((error) => {
-          console.error("Failed to load Supabase realtime client:", error);
-        });
-
-      return () => {
-        cancelled = true;
-        cleanup?.();
-      };
-    },
-    [loaderData.listId],
   );
 
   const { form, fields, intent } = useForm(zList, {

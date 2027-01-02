@@ -1386,6 +1386,53 @@ test("item added by collaborator appears as unread for owner on home page", asyn
   }
 });
 
+test("home's counts change as others add items, and so does a list opened from there", async ({
+  browser,
+  ctx,
+}) => {
+  const ownerContext = await browser.newContext({ baseURL });
+  const collabContext = await browser.newContext({ baseURL });
+  try {
+    const ownerPage = await ownerContext.newPage();
+    const collabPage = await collabContext.newPage();
+    await login(ownerPage, ctx.ownerEmail);
+    await login(collabPage, ctx.collabEmail);
+    await openList(collabPage, "shopping");
+    async function collabAdds(item: string) {
+      await collabPage.getByLabel("New item").fill(item);
+      await collabPage.getByRole("button", { name: "Add" }).click();
+      await expect(collabPage.getByLabel(`Edit ${item}`)).toBeVisible();
+    }
+
+    await openList(ownerPage, "shopping");
+    const joins = await trackListChannelJoins(ownerPage);
+    await ownerPage.goto("/");
+    await expect.poll(joins).toBe(2);
+    await expect(ownerPage.getByText(/unread/)).not.toBeVisible();
+
+    await collabAdds("Margarine");
+    await expect(ownerPage.getByText("1 unread")).toBeVisible();
+    await expect(ownerPage.getByText("31 items")).toBeVisible();
+
+    // The list takes over home's channel, and home takes it back.
+    await ownerPage.getByRole("link", { name: "Shopping" }).click();
+    await expect(ownerPage.getByLabel("Edit Margarine")).toBeVisible();
+    // Past the time a channel nobody wanted would have been closed.
+    await ownerPage.waitForTimeout(2500);
+    await collabAdds("Pickles");
+    await expect(ownerPage.getByLabel("Edit Pickles")).toBeVisible();
+
+    await ownerPage.getByRole("link", { name: "Back to index" }).click();
+    await expect(ownerPage.getByLabel("New list")).toBeVisible();
+    await ownerPage.waitForTimeout(2500);
+    await collabAdds("Olives");
+    await expect(ownerPage.getByText("33 items")).toBeVisible();
+  } finally {
+    await ownerContext.close();
+    await collabContext.close();
+  }
+});
+
 // The rows below a deleted one move up. That's not news to anyone else.
 test("deleting an item leaves the rest read for other members", async ({ browser, ctx }) => {
   const ownerContext = await browser.newContext({ baseURL });
