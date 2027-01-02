@@ -59,7 +59,7 @@ function MockSpeedPicker({ saved }: { saved: MockSpeed }) {
               onChange={() => pick(option)}
             />
             {label}
-            {delay && <span className={devStyles.devEmail}>+{delay / 1000}s per request</span>}
+            {delay && <span className={devStyles.devEmail}>+{delay / 1_000}s per request</span>}
           </label>
         );
       })}

@@ -5,11 +5,11 @@ import { SKIP_WAITING } from "./service-worker-messages";
 // install), so pages never run one build's JS under another build's worker.
 // The page offers a reload; accepting tells the waiting worker to activate.
 
-const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1_000;
 // Foregrounding the app re-checks too, but no more often than this — each
 // check re-downloads sw.js.
-const MIN_RECHECK_MS = 15 * 60 * 1000;
-const WORKER_STATE_TIMEOUT_MS = 5000;
+const MIN_RECHECK_MS = 15 * 60 * 1_000;
+const WORKER_STATE_TIMEOUT_MS = 5_000;
 
 function waitForInstalled(worker: ServiceWorker) {
   return new Promise<void>((resolve) => {

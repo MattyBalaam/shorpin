@@ -17,7 +17,7 @@ let didInitWebVitals = false;
 
 function toRating(name: string, value: number): Rating | undefined {
   if (name === "LCP") {
-    return value <= 2500 ? "good" : value <= 4000 ? "needs-improvement" : "poor";
+    return value <= 2_500 ? "good" : value <= 4_000 ? "needs-improvement" : "poor";
   }
   if (name === "INP") {
     return value <= 200 ? "good" : value <= 500 ? "needs-improvement" : "poor";
@@ -26,10 +26,10 @@ function toRating(name: string, value: number): Rating | undefined {
     return value <= 0.1 ? "good" : value <= 0.25 ? "needs-improvement" : "poor";
   }
   if (name === "FCP") {
-    return value <= 1800 ? "good" : value <= 3000 ? "needs-improvement" : "poor";
+    return value <= 1_800 ? "good" : value <= 3_000 ? "needs-improvement" : "poor";
   }
   if (name === "TTFB") {
-    return value <= 800 ? "good" : value <= 1800 ? "needs-improvement" : "poor";
+    return value <= 800 ? "good" : value <= 1_800 ? "needs-improvement" : "poor";
   }
 
   return undefined;
@@ -203,7 +203,7 @@ export function reportRouteNavigationMetric(payload: {
   fromPathname: string;
 }) {
   const routeRating: Rating =
-    payload.durationMs <= 600 ? "good" : payload.durationMs <= 1200 ? "needs-improvement" : "poor";
+    payload.durationMs <= 600 ? "good" : payload.durationMs <= 1_200 ? "needs-improvement" : "poor";
 
   sendMetric({
     kind: "route-navigation",

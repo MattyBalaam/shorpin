@@ -89,7 +89,7 @@ test("scroll edges fall back to attributes without scroll-state queries @webkit"
   await scrollTo(1e6);
   await expect.poll(edges).toEqual([true, false]);
   // Growing the viewport until nothing scrolls clears both.
-  await page.setViewportSize({ width: 375, height: 4000 });
+  await page.setViewportSize({ width: 375, height: 4_000 });
   await expect.poll(edges).toEqual([false, false]);
 });
 

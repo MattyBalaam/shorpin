@@ -19,8 +19,8 @@ function findFreePort(start) {
   });
 }
 
-const mockPort = await findFreePort(9001);
-const appPort = await findFreePort(5174);
+const mockPort = await findFreePort(9_001);
+const appPort = await findFreePort(5_174);
 
 console.log(`[test:integration] mock :${mockPort}  app :${appPort}`);
 console.log(`[test:integration] mode: ${useDevServer ? "dev" : "built"}`);

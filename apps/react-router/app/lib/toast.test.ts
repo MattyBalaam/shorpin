@@ -55,7 +55,7 @@ describe("toast", () => {
     toast.success("reload?", { action: { label: "Reload", onClick: () => {} } });
     toast.success("done");
     showFront();
-    vi.advanceTimersByTime(5000);
+    vi.advanceTimersByTime(5_000);
     expect(messages()).toEqual(["reload?", "failed"]);
   });
 
@@ -70,30 +70,30 @@ describe("toast", () => {
 
     dismissNotification("info:newer");
     showFront();
-    expect(getTimeLeft("success:done")).toBe(5000);
-    vi.advanceTimersByTime(5000);
+    expect(getTimeLeft("success:done")).toBe(5_000);
+    vi.advanceTimersByTime(5_000);
     expect(messages()).toEqual(["failed"]);
   });
 
   test("keeps counting down a success that's been seen, even once covered", () => {
     toast.success("done");
     showFront();
-    vi.advanceTimersByTime(3000);
+    vi.advanceTimersByTime(3_000);
     toast.error("failed");
-    vi.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(2_000);
     expect(messages()).toEqual(["failed"]);
   });
 
   test("pauses a success's countdown while held, then resumes it", () => {
     toast.success("done");
     showFront();
-    vi.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(2_000);
     holdNotifications(true);
     vi.advanceTimersByTime(10_000);
     expect(messages()).toEqual(["done"]);
-    expect(getTimeLeft("success:done")).toBe(3000);
+    expect(getTimeLeft("success:done")).toBe(3_000);
     holdNotifications(false);
-    vi.advanceTimersByTime(2999);
+    vi.advanceTimersByTime(2_999);
     expect(messages()).toEqual(["done"]);
     vi.advanceTimersByTime(1);
     expect(messages()).toEqual([]);
@@ -102,9 +102,9 @@ describe("toast", () => {
   test("restarts the countdown when a success is shown again", () => {
     toast.success("done");
     showFront();
-    vi.advanceTimersByTime(4000);
+    vi.advanceTimersByTime(4_000);
     toast.success("done");
     showFront();
-    expect(getTimeLeft("success:done")).toBe(5000);
+    expect(getTimeLeft("success:done")).toBe(5_000);
   });
 });

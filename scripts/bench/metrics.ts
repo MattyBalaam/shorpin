@@ -195,7 +195,7 @@ export function percentile(values: number[], p: number) {
 export function summarise(results: RunResult[]) {
   const summary: Record<string, Record<SiteName, { p50: number | null; p75: number | null }>> = {};
   const finite = (value: number) =>
-    Number.isFinite(value) ? Math.round(value * 1000) / 1000 : null;
+    Number.isFinite(value) ? Math.round(value * 1_000) / 1_000 : null;
   for (const metric of metrics) {
     const of = (site: SiteName) =>
       results.filter((result) => result.site === site).map(metric.pick);

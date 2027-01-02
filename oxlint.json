@@ -1,6 +1,10 @@
 {
   "$schema": "https://raw.githubusercontent.com/oxc-project/oxc/main/npm/oxlint/configuration_schema.json",
   "rules": {
-    "typescript/no-non-null-assertion": "error"
+    "typescript/no-non-null-assertion": "error",
+    "unicorn/numeric-separators-style": [
+      "error",
+      { "number": { "minimumDigits": 4, "groupLength": 3 } }
+    ]
   }
 }

@@ -27,7 +27,7 @@ interface SharedChannel {
 }
 
 /** Long enough for the next page to take a channel over. */
-const LINGER_MS = 2000;
+const LINGER_MS = 2_000;
 
 const sharedChannels = new Map<string, SharedChannel>();
 

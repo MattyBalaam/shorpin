@@ -78,7 +78,7 @@ test("changes to several lists sync from home on reconnecting", async ({ page, c
   // answers with its offline page.
   await expect(async () => {
     await page.goto("/");
-    await expect(page.getByLabel("New list")).toBeVisible({ timeout: 1000 });
+    await expect(page.getByLabel("New list")).toBeVisible({ timeout: 1_000 });
   }).toPass();
 
   await expectSaved(page, "shopping", "Jam");

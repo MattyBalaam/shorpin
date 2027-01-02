@@ -59,7 +59,7 @@ export function getServerNotifications() {
   return NO_NOTIFICATIONS;
 }
 
-export const AUTO_DISMISS_MS = 5000;
+export const AUTO_DISMISS_MS = 5_000;
 
 // A success starts counting down when the panel first shows it (see
 // startCountdown), so one queued behind a newer notification isn't cleared

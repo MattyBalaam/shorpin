@@ -48,8 +48,8 @@ export function initMonitoring() {
     // Fall back to a short timeout where requestIdleCallback isn't available.
     const schedule =
       "requestIdleCallback" in window
-        ? (cb: () => void) => requestIdleCallback(cb, { timeout: 3000 })
-        : (cb: () => void) => setTimeout(cb, 1000);
+        ? (cb: () => void) => requestIdleCallback(cb, { timeout: 3_000 })
+        : (cb: () => void) => setTimeout(cb, 1_000);
     schedule(resolve);
   }).then(loadSentry);
   return loading;

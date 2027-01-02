@@ -283,7 +283,7 @@ test("a change heard while a list is opening doesn't lose its new markers", asyn
     });
     await login(ownerPage, ctx.ownerEmail);
     // Joined, and refreshed for it.
-    await ownerPage.waitForTimeout(1000);
+    await ownerPage.waitForTimeout(1_000);
 
     // The server records the view, but its answer is held back.
     let markViewed!: () => void;

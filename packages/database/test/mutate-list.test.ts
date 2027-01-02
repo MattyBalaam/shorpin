@@ -17,7 +17,7 @@ async function setup(values: string[]) {
   const { owner, member, listId, slug, items } = await seedSharedList(database, values);
   await database.queryAs(member, "INSERT INTO list_views VALUES ($1, auth.uid(), 2000)", [listId]);
 
-  let now = 3000;
+  let now = 3_000;
 
   return {
     owner,
@@ -25,7 +25,7 @@ async function setup(values: string[]) {
     items,
     /** Saves the list as a page does: every row it has, and what it did. */
     async save(user: string, rows: Item[], changes: object = {}) {
-      now += 1000;
+      now += 1_000;
       const [{ result }] = await database.queryAs<{ result: { ok: boolean } }>(
         user,
         "SELECT mutate_list($1, $2, $3) AS result",
@@ -145,7 +145,7 @@ describe("lists.updated_at, which tells home its saved copy is stale", () => {
     const list = await setup(["Milk", "Bread"]);
     await database.query("UPDATE lists SET updated_at = 9000000000000");
     await list.save(list.owner, list.items.toReversed());
-    expect(await list.listUpdatedAt()).toBeGreaterThan(9000000000000);
+    expect(await list.listUpdatedAt()).toBeGreaterThan(9_000_000_000_000);
   });
 
   test("stays the same when nothing changed", async () => {

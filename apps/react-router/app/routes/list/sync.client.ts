@@ -71,7 +71,7 @@ function retryAfter(failed: number) {
       // Otherwise reconnecting starts it again.
       if (navigator.onLine) request();
     },
-    Math.min(1000 * 2 ** (failed - 1), 30_000),
+    Math.min(1_000 * 2 ** (failed - 1), 30_000),
   );
 }
 
